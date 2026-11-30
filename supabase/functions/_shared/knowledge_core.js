@@ -54,7 +54,8 @@ export function lineAmount(l) {
 
 /* ---------------- vendor names: the name the Chef knows, the technical one kept as reference ----------------
    Display only. Invoices, aliases and prices keep matching on the technical name stored in Brigade. */
-export const VENDOR_DISPLAY = { "Hardie's Fresh Foods / Dairyland Produce": "Chef's Warehouse" }
+import { VENDOR_DISPLAY as CFG_VENDOR } from './kitchen_config.js'
+export const VENDOR_DISPLAY = CFG_VENDOR
 export const vendorName = v => VENDOR_DISPLAY[v] || v
 
 /* ---------------- one vendor row: pack, price and coherence ---------------- */

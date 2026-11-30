@@ -362,6 +362,7 @@ Deno.serve(async (req: Request) => {
       case 'knowledge': out = await KITCHEN.knowledge(u, String(body.id || ''), svc); break
       case 'knowledge_gaps': out = await KITCHEN.knowledgeGaps(u, svc); break
       case 'smart_checklist': out = await KITCHEN.smartChecklist(u, body, svc); break
+      case 'be_ready': out = await KITCHEN.beReadyOp(u, body, svc); break
       case 'mre_list': out = await MRE.mreList(u, svc); break
       case 'mre_recipe': out = await MRE.mreRecipe(u, String(body.id || ''), svc); break
       case 'mre_ingredients': out = await MRE.mreIngredients(u, String(body.q || ''), svc); break

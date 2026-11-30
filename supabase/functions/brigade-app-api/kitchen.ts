@@ -4,6 +4,8 @@
 import * as K from '../_shared/kitchen_core.js'
 import * as KN from '../_shared/knowledge_core.js'
 import * as CL from '../_shared/checklist_core.js'
+import { beReady, demandMap } from '../_shared/be_ready_core.js'
+import { BE_READY, FEED_FROM_BE_READY } from '../_shared/kitchen_config.js'
 import { ingredientFacts } from './mre.ts'
 
 type U = { id: number; role: 'chef' | 'staff' }
@@ -165,13 +167,14 @@ async function salesDaily(svc: any, since: string) {
   mods.forEach(r => rows.push({ date: r.sale_date, kind: 'modifier', name: r.modifier, qty: Number(r.quantity_sold) || 0 }))
   const out = { at: Date.now(), rows, open: [...open].sort() }; dailyCache[since] = out; return out
 }
-export async function smartChecklist(u: U, body: any, svc: any, opt: { now?: Date } = {}) {
+export async function smartChecklist(u: U, body: any, svc: any, opt: { now?: Date; feed?: boolean } = {}) {
   const chef = u.role === 'chef'
   if (!chef && !CL.GATES.staffVisible) throw new KitchenError(403, 'forbidden')   // simulation: Chef only until a new GO
   const station = body?.station == null ? 'pasta' : String(body.station)
   if (!Object.prototype.hasOwnProperty.call(CL.STATIONS, station)) throw new KitchenError(400, 'bad_station')
   const today = chef && /^\d{4}-\d{2}-\d{2}$/.test(String(body?.day || '')) ? String(body.day) : ctDay(opt.now)   // past days: Chef only
-  const since = new Date(Date.parse(today + 'T12:00:00Z') - 42 * 86400000).toISOString().slice(0, 10)
+  const feed = (opt.feed ?? FEED_FROM_BE_READY.enabled) && FEED_FROM_BE_READY.stations.includes(station)   // passo 3: il numero arriva da be_ready (solo le stazioni elencate)
+  const since = new Date(Date.parse(today + 'T12:00:00Z') - (feed ? 70 : 42) * 86400000).toISOString().slice(0, 10)
   const until = new Date(Date.parse(today + 'T12:00:00Z') + 7 * 86400000).toISOString().slice(0, 10)
   const [bom, recipes, yields, sd, events] = await Promise.all([
     pageAll(() => svc.from('recipe_bom').select('parent_recipe_id,component_type,item_id,sub_recipe_id,quantity,unit').order('bom_id')),
@@ -181,12 +184,37 @@ export async function smartChecklist(u: U, body: any, svc: any, opt: { now?: Dat
     svc.from('events').select('name,event_date,guest_count,status').gte('event_date', today).lte('event_date', until).then(must),
   ]) as any[]
   // a past day (simulation of an earlier service): only the history BEFORE that day is used
-  const sales = (sd.rows as any[]).filter(r => r.date < today), open = (sd.open as string[]).filter(d => d < today)
+  const salesFull = (sd.rows as any[]).filter(r => r.date < today), openFull = (sd.open as string[]).filter(d => d < today)
   const past = today < ctDay(opt.now)
-  const res = CL.stationPriorities({ station, today, bom, recipes, yields, sales, openDates: open, salesAll: past && chef ? sd.rows : null,
+  // passo 3: il calcolo di be_ready usa 8 settimane; il resto della scheda (piatti contati, righe da rivedere) resta sulla finestra di prima (42 giorni)
+  const demand = feed ? demandMap({ items: (CL.STATIONS as any)[station].items, bom, recipes, yields, sales: salesFull, openDates: openFull }, (it: any) => CL.serviceDays(today, 2, new Set(openFull))[it.lead || 0] || today) : null
+  const since42 = new Date(Date.parse(today + 'T12:00:00Z') - 42 * 86400000).toISOString().slice(0, 10)
+  const sales = feed ? salesFull.filter((r: any) => r.date >= since42) : salesFull, open = feed ? openFull.filter(d => d >= since42) : openFull
+  const res = CL.stationPriorities({ station, today, bom, recipes, yields, sales, openDates: open, demand, salesAll: past && chef ? sd.rows : null,
     events: (events as any[]).map(e => ({ name: e.name, date: e.event_date, guests: e.guest_count, status: e.status, menu_linked: false })) })
   // Progressive Trust: the level comes only from here (release switches + Chef grants). No grants are stored yet → step 1.
   const level = CL.levelFor(u, [], CL.GATES)
   if (!chef) return CL.forCook(res, level)
   return Object.assign(res, { level, steps: CL.STEPS, gates: CL.GATES, margins: CL.MARGINS })
+}
+
+/* ---------- Be Ready With = max-8 solo POS (B-192 passo 2, GO Max 29/11) — SOLA LETTURA, solo Chef, AFFIANCATA: non alimenta la checklist ----------
+   Stesse letture e stesso modo di leggere i giorni passati della smart_checklist; il calcolo sta in ../_shared/be_ready_core.js.
+   Interruttore: BE_READY.enabled in ../_shared/kitchen_config.js (false = risponde 'off'). */
+export async function beReadyOp(u: U, body: any, svc: any, opt: { now?: Date } = {}) {
+  if (u.role !== 'chef') throw new KitchenError(403, 'forbidden')
+  if (!BE_READY.enabled) return { enabled: false, note: 'off' }
+  const station = body?.station == null ? 'all' : String(body.station)
+  if (station !== 'all' && !Object.prototype.hasOwnProperty.call(CL.STATIONS, station)) throw new KitchenError(400, 'bad_station')
+  const today = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.day || '')) ? String(body.day) : ctDay(opt.now)
+  const since = new Date(Date.parse(today + 'T12:00:00Z') - 70 * 86400000).toISOString().slice(0, 10)   // 8 stessi giorni = 56 giorni + margine
+  const [bom, recipes, yields, sd] = await Promise.all([
+    pageAll(() => svc.from('recipe_bom').select('parent_recipe_id,component_type,item_id,sub_recipe_id,quantity,unit').order('bom_id')),
+    pageAll(() => svc.from('recipes').select('id,title,category,pos_name,menu_group,serving_qty,serving_unit').order('id')),
+    pageAll(() => svc.from('recipe_yield').select('id,portions,yield_qty,yield_dim').order('id')),
+    salesDaily(svc, since),
+  ]) as any[]
+  const items = station === 'all' ? Object.values(CL.STATIONS).flatMap((x: any) => x.items) : (CL.STATIONS as any)[station].items
+  const res = beReady({ today, items, bom, recipes, yields, sales: (sd.rows as any[]).filter(r => r.date < today), openDates: (sd.open as string[]).filter(d => d < today) })
+  return Object.assign({ enabled: true, station, only_read: true, feeds_checklist: false }, res)
 }
