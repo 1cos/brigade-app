@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Brigade — Prova Be Ready With (Chef)</title>
+<style>
+body{font-family:-apple-system,system-ui,sans-serif;background:#f2f2f7;margin:0;padding:20px;color:#111}
+.c{max-width:640px;margin:20px auto;background:#fff;border-radius:16px;padding:22px}
+h1{font-size:20px;margin:0 0 6px} h2{font-size:16px;margin:18px 0 6px} p{color:#444;line-height:1.4;margin:6px 0}
+button{width:100%;font-size:18px;padding:16px;border:0;border-radius:12px;background:#111;color:#fff;margin-top:10px}
+button.s{background:#e5e5ea;color:#111;font-size:15px;padding:12px}
+table{width:100%;border-collapse:collapse;font-size:15px} td,th{padding:6px 4px;border-bottom:1px solid #eee;text-align:right} td:first-child,th:first-child{text-align:left}
+.m{margin-top:10px;color:#b00020;min-height:18px} .t{font-size:28px;font-weight:700} .ok{color:#0a7d33}
+@media (prefers-color-scheme:dark){body{background:#000;color:#eee}.c{background:#1c1c1e}p{color:#bbb}td,th{border-color:#333}button{background:#fff;color:#000}button.s{background:#2c2c2e;color:#eee}}
+</style></head><body><div class="c">
+<h1>Prova «Be Ready With» (solo Chef)</h1>
+<p>Chiama il calcolo massimo-8 di Be Ready With sui dati veri di oggi e mostra i numeri e il tempo di risposta. Sola lettura: non scrive niente. Serve essere già dentro l'app come Chef (stesso telefono/browser).</p>
+<button id="go">Chiama Be Ready With</button>
+<div class="m" id="m"></div>
+<div id="out"></div>
+</div>
+<script>
+const API='https://ydqmumpytgrlceuinoqt.supabase.co/functions/v1/brigade-app-api?forceFunctionRegion=us-west-2';
+const m=t=>document.getElementById('m').textContent=t;
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+async function call(op,body,tok){const t0=performance.now();const r=await fetch(API,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json',Authorization:'Bearer '+tok},body:JSON.stringify(Object.assign({op},body||{}))});const ms=Math.round(performance.now()-t0);const j=await r.json().catch(()=>({}));return{status:r.status,ms,j}}
+const fmt=(v,u)=>v==null?'—':(u==='g'&&v>=1000?(v/1000).toFixed(2).replace('.',',')+' kg':String(v).replace('.',',')+(u==='pz'?'':' '+u));
+document.getElementById('go').onclick=async()=>{
+  m('');document.getElementById('out').innerHTML='';
+  let tok=null;try{tok=localStorage.getItem('brigade-app-token')}catch(e){}
+  if(!tok){m('Prima apri l’app Brigade su questo telefono/browser e accedi come Chef, poi torna qui.');return}
+  document.getElementById('go').disabled=true;m('Chiamo…');
+  try{
+    const a=await call('be_ready',{},tok);               // prima chiamata (a freddo)
+    if(a.status===401){m('Sessione scaduta: rientra nell’app e riprova.');return}
+    if(a.status===403){m('Questo accesso non è Chef (be_ready è solo per il Chef).');return}
+    if(a.status!==200){m('Errore '+a.status+' '+esc(JSON.stringify(a.j)));return}
+    const b=await call('be_ready',{},tok);               // seconda chiamata (a caldo)
+    const p=await call('smart_checklist',{station:'pasta'},tok);   // checklist Pasta come la vede il Chef ora
+    const r=a.j,items=r.items||[];
+    const rows=items.map(i=>`<tr><td>${esc(i.key)}</td><td>${fmt(i.qty,i.unit)}</td><td>${i.tight?fmt(i.tight.qty,i.unit):'—'}</td><td>${i.samples}</td></tr>`).join('');
+    const pasta=(p.j.items||[]).map(c=>`<tr><td>${esc(c.key)}</td><td>${fmt(c.qty,c.unit)}</td><td colspan="2" style="text-align:left;color:#888">${esc((c.why&&c.why.method)||'')}</td></tr>`).join('');
+    const txt=`BE_READY ${r.day} prima chiamata ${a.ms} ms, seconda ${b.ms} ms, checklist Pasta ${p.ms} ms | `+items.map(i=>`${i.key} ${i.qty}${i.tight?' (P90 '+i.tight.qty+')':''}`).join(', ')+' | PASTA: '+(p.j.items||[]).map(c=>`${c.key} ${c.qty}`).join(', ');
+    document.getElementById('out').innerHTML=`<h2 class="ok">Fatto — giorno ${esc(r.day)}</h2>
+      <p>Tempo di risposta: <span class="t">${a.ms} ms</span> (prima chiamata) · <b>${b.ms} ms</b> (seconda) · checklist Pasta <b>${p.ms} ms</b></p>
+      <h2>Be Ready With (massimo degli ultimi 8)</h2><table><tr><th>Voce</th><th>Quantità</th><th>Variante P90</th><th>Giorni</th></tr>${rows}</table>
+      <h2>Checklist Pasta (come la vede il Chef)</h2><table><tr><th>Voce</th><th>Quantità</th><th colspan="2" style="text-align:left">Come è calcolata</th></tr>${pasta}</table>
+      <button class="s" id="cp">Copia il risultato</button>`;
+    document.getElementById('cp').onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(txt).then(()=>{document.getElementById('cp').textContent='Copiato'},()=>{})};
+    m('');
+  }catch(e){m('Errore di rete: '+esc(e.message||e))}finally{document.getElementById('go').disabled=false}
+};
+</script></body></html>
