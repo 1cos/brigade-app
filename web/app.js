@@ -360,7 +360,7 @@ SCREENS.catering = { title: () => t('w_cat'), c: '--cat', render() {
   const top = head(t('next2'), t('w_cat'));
   if (!d) return `<div class="page">${top}${waiting('catering')}</div>`;
   return `<div class="page" style="--c:var(--cat)">${top}
-    ${isChef() ? `<div class="list"><button class="row" data-a="openPast"><span class="main"><div class="name">📅 Eventi passati e prossimi</div><div class="meta">Production · Shopping · Cost evento, anche per gli eventi già fatti (es. Mason)</div></span><span class="chev">›</span></button></div>` : ''}
+    ${isChef() ? `<div class="list"><button class="row" data-a="openRegole"><span class="main"><div class="name">📏 Regole banchetti</div><div class="meta">Quanto prepariamo a ospite per ogni piatto: vedere, verificare, modificare (con storico)</div></span><span class="chev">›</span></button><button class="row" data-a="openPast"><span class="main"><div class="name">📅 Eventi passati e prossimi</div><div class="meta">Production · Shopping · Cost evento, anche per gli eventi già fatti (es. Mason)</div></span><span class="chev">›</span></button></div>` : ''}
     ${isChef() ? `<div class="list"><button class="row" data-a="openPassati"><span class="main"><div class="name">📊 Food cost catering</div><div class="meta">Tutti gli eventi di Brigade · menu, prezzi e le tue modifiche salvate</div></span><span class="chev">›</span></button></div>` : ''}
     <div class="list">${d.events.map(e => `<button class="row" data-a="openEvent" data-id="${e.id}"><span class="dotc"></span><span class="main"><div class="name">${esc(e.name)}</div><div class="meta">${shortDay(e.date)}${e.time ? ' · ' + esc(String(e.time).slice(0, 5)) : ''}${e.guests ? ' · ' + t('guests', { n: e.guests }) : ''} · ${e.ts_menu ? t('ts_menu') + ' · ' + e.ts_menu.lines.length : I.plural(e.dishes.length, 'dishes')}</div></span><span class="chev">›</span></button>`).join('') || `<div class="row"><span class="main"><div class="meta">${t('no_events')}</div></span></div>`}</div>
   </div>`;
@@ -387,6 +387,60 @@ SCREENS.event = { title: p => { const d = API.peek('catering'); const e = d && d
 /* B-25 passo 1 — Catering: eventi anche passati + Production / Shopping / Cost evento (solo Chef, SOLA LETTURA, motori e dati già in Brigade) */
 const usd = v => v == null ? '—' : '$' + (Math.round(Number(v) * 100) / 100).toLocaleString(I.l || undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qtyBig = (q, u) => { q = Number(q); if (!isFinite(q)) return '?'; if (u === 'g' && q >= 1000) return fmt(q / 1000) + ' kg'; if (u === 'ml' && q >= 1000) return fmt(q / 1000) + ' L'; return fmt(q) + ' ' + esc(u || ''); };
+/* B-193 (COPIA, non pubblicata) — REGOLE BANCHETTI: vedere, verificare, modificare (con storico). Un solo posto: la tabella catering_regole che legge anche il food cost. Solo Chef. */
+const RGU = { portions: 'porzioni', pieces: 'pezzi', pz: 'pz', trays: 'teglie', kg: 'kg', g: 'g', ml: 'ml' };
+const rgCalc = (n, st) => { let v = n; for (const s of st || []) { if ('mul' in s) v *= s.mul; else if ('div' in s) v /= s.div; else if ('ceil' in s) v = Math.ceil(v - 1e-9); else if ('kg2' in s) v = Math.ceil(v * 100 - 1e-9) / 100 } return v };
+const rgQty = (q, u) => u === 'g' || u === 'ml' ? qtyBig(q, u) : `${fmt(q)} ${RGU[u] || esc(u)}`;
+const rgStepTxt = s => 'mul' in s ? `× ${fmt(s.mul)}` : 'div' in s ? `÷ ${fmt(s.div)}` : 'ceil' in s ? 'arrotonda per eccesso' : 'in kg, arrotondato per eccesso a 10 g';
+const rgNum = v => { const n = parseFloat(String(v).replace(',', '.')); return isFinite(n) ? n : null };
+const RGS = { approvata: ['Approvata dallo Chef', ''], dimostrata: ['Dimostrata dalla ricetta', ''], da_decidere: ['DA DECIDERE CON MAX', 'wtx'] };
+function rgEditHtml(r, ed, n) {
+  const steps = ed.steps.map((st, ci) => `<div class="meta"><b>${esc(r.componenti[ci].title)}</b> (${esc(RGU[r.componenti[ci].unit] || r.componenti[ci].unit)}): ` +
+    st.map((s, si) => 'mul' in s || 'div' in s ? `${'mul' in s ? '×' : '÷'} <input class="search" style="width:84px;display:inline-block" inputmode="decimal" id="rgS_${ci}_${si}" value="${esc(String('mul' in s ? s.mul : s.div).replace('.', ','))}">` : `<i>${rgStepTxt(s)}</i>`).join(' → ') +
+    `<div class="meta" id="rgP_${ci}"></div></div>`).join('');
+  return `<div class="note" style="margin-top:8px">
+    <label class="meta">Frase per lo Chef</label><textarea id="rgT" class="search" rows="3" style="width:100%">${esc(ed.testo)}</textarea>
+    <div style="margin:8px 0"><b>Numeri del calcolo</b> (per ospite: parti da N ospiti e applica i passaggi in ordine)</div>${steps || '<div class="meta">Questa regola non ha numeri da cambiare.</div>'}
+    <label class="meta" style="display:block;margin-top:8px"><input type="checkbox" id="rgOn" ${ed.attiva ? 'checked' : ''} ${r.stato === 'da_decidere' && !r.attiva ? 'disabled' : ''}> Accesa: il food cost catering usa questa regola</label>
+    <label class="meta" style="display:block;margin-top:8px">Perché cambi? (obbligatorio, resta nello storico)</label><input id="rgM" class="search" style="width:100%" maxlength="300" value="${esc(ed.motivo)}">
+    ${ed.err ? `<p class="wtx" role="alert">${esc(ed.err)}</p>` : ''}
+    <div style="display:flex;gap:8px;margin-top:10px"><button class="btn ok" data-a="rgSave" ${ed.busy ? 'disabled' : ''}>Salva</button><button class="btn" data-a="rgCancel">Annulla</button></div></div>`;
+}
+SCREENS.cregole = { title: () => 'Regole banchetti', c: '--cat', render(p) {
+  if (!isChef()) return `<div class="page">${backBtn()}<p class="note">Solo per lo Chef.</p></div>`;
+  const n = p.n || 30, d = need('catering_plan', { regole: true, ospiti: n }, 60000), top = head('Catering', 'Regole banchetti');
+  if (!d) return `<div class="page">${backBtn()}${top}${waiting('catering_plan')}</div>`;
+  const ed = p.ed || null, filt = p.f || 'uso';
+  const R = d.regole.filter(r => r.tipo === 'quantita'), F = d.regole.filter(r => r.tipo === 'ignora');
+  const uso = R.filter(r => r.attiva), spente = R.filter(r => !r.attiva);
+  const row = r => {
+    const open = ed && ed.k === r.chiave, st = (p.stor || {})[r.chiave];
+    const ex = r.componenti.length ? `<div class="meta">Per ${n} ospiti: ${r.componenti.map(c => `${esc(c.title)} ${rgQty(c.quantita, c.unit)}`).join(' · ')}</div>` : '';
+    return `<div class="row"><span class="main"><div class="name">${esc(r.piatto)} <span class="meta ${RGS[r.stato][1]}">· ${RGS[r.stato][0]}</span> <span class="meta">· ${r.attiva ? 'IN USO nel food cost' : 'SPENTA (non usata nel calcolo)'}</span></div>
+      <div class="meta">${esc(r.testo_chef || '')}</div>${ex}${r.nota ? `<div class="meta wtx">${esc(r.nota)}</div>` : ''}
+      <div class="meta"><i>Regola di partenza, correggibile per ogni banchetto.</i></div><div class="meta">Fonte: ${esc(r.evidenza || '—')}${r.modificata_da ? ` · ultima modifica: ${esc(r.modificata_da)}, ${esc(String(r.modificata_il).slice(0, 10))}` : ''}</div>
+      <div style="display:flex;gap:8px;margin-top:6px"><button class="btn" data-a="rgEdit" data-k="${esc(r.chiave)}">Modifica</button><button class="btn" data-a="rgStor" data-k="${esc(r.chiave)}">Storico (${r.n_storico})</button></div>
+      ${open ? rgEditHtml(r, ed, n) : ''}
+      ${st ? `<div class="note" style="margin-top:8px"><b>Storico</b>${st.length ? st.map(h => `<div class="meta">${esc(String(h.quando).slice(0, 16).replace('T', ' '))} · ${esc(h.chi)} · ${h.azione === 'inserita' ? 'inserita' : 'cambiato: ' + esc((h.campi || []).join(', '))}${h.motivo ? ' · «' + esc(h.motivo) + '»' : ''}</div>`).join('') : '<div class="meta">Nessuna modifica.</div>'}</div>` : ''}</span></div>`;
+  };
+  const list = filt === 'uso' ? uso : filt === 'spente' ? spente : R.filter(r => r.stato === 'da_decidere');
+  const aperti = d.conflitti.filter(c => c.stato !== 'deciso'), decisi = d.conflitti.filter(c => c.stato === 'deciso'), nDec = aperti.length + R.filter(r => r.stato === 'da_decidere').length;
+  const conf = k => k.map(c => `<div class="row"><span class="main"><div class="name">${esc(c.id)} · ${esc(c.titolo)} <span class="meta ${c.stato === 'deciso' ? '' : 'wtx'}">· ${c.stato === 'deciso' ? 'DECISO DA MAX' : 'DA DECIDERE CON MAX'}</span></div>
+      ${c.decisione ? `<div class="meta"><b>Decisione: ${esc(c.decisione)}</b></div>` : ''}${c.valori.map(v => `<div class="meta">${esc(v.fonte)}: ${esc(v.valore)}</div>`).join('')}
+      <div class="meta">${c.regole_collegate.length ? 'Regole collegate: ' + esc(c.regole_collegate.join(', ')) : ''}</div></span></div>`).join('');
+  return `<div class="page" style="--c:var(--cat)">${backBtn()}${top}
+    <p class="note">Qui ci sono le quantità che il food cost catering usa per i piatti dei menu. «In uso» = conta nel calcolo; «Spenta» = pronta ma non ancora accesa. Se un piatto non ha regola resta «senza regola» e il costo è segnalato incompleto: nessuna quantità viene inventata. Sono regole di partenza, correggibili per ogni banchetto: Max le può cambiare quando serve. Ogni modifica lascia traccia (chi, quando, perché).</p>
+    <div class="seg">${[10, 30, 50, 100].map(k => `<button class="${k === n ? 'on' : ''}" data-a="regoleOspiti" data-k="${k}">${k} ospiti</button>`).join('')}</div>
+    <div class="seg" style="margin-top:8px">${[['uso', `In uso (${uso.length})`], ['spente', `Spente (${spente.length})`], ['dec', `Da decidere (${nDec})`]].map(([k, l]) => `<button class="${k === filt ? 'on' : ''}" data-a="rgFilt" data-k="${k}">${l}</button>`).join('')}</div>
+    ${filt === 'dec' ? `<section><h2>Da decidere con Max (${aperti.length})</h2><div class="list">${conf(aperti) || '<div class="row"><span class="main"><div class="meta">Niente da decidere: Max ha deciso tutto.</div></span></div>'}</div></section><section><h2>Decisioni di Max già prese (${decisi.length})</h2><div class="list">${conf(decisi)}</div></section>` : ''}
+    <section><h2>${filt === 'uso' ? 'Regole in uso' : filt === 'spente' ? 'Regole pronte, spente' : 'Regole in uso segnate «da decidere»'} (${list.length})</h2><div class="list">${list.map(row).join('') || '<div class="row"><span class="main"><div class="meta">Nessuna.</div></span></div>'}</div></section>
+    ${filt === 'spente' && F.length ? `<section><h2>Filtri «non è un piatto» (${F.length})</h2><div class="list">${F.map(r => `<div class="row"><span class="main"><div class="name">${esc(r.piatto)} <span class="meta">· ${r.attiva ? 'IN USO' : 'SPENTO'}</span></div><div class="meta">${esc(r.testo_chef || '')}</div></span></div>`).join('')}</div></section>` : ''}</div>`;
+}, after() { rgPreview(); } };
+function rgPreview() { const e = cur(); const p = e && e.p, ed = p && p.ed; if (!ed) return; const d = API.peek('catering_plan', { regole: true, ospiti: p.n || 30 }); const r = d && d.regole.find(x => x.chiave === ed.k); if (!r) return;
+  r.componenti.forEach((c, ci) => { const box = $('rgP_' + ci); if (!box) return; const st = ed.steps[ci].map((s, si) => { const i = $('rgS_' + ci + '_' + si); if (!i) return s; const v = rgNum(i.value); return v === null || v <= 0 ? null : ('mul' in s ? { mul: v } : { div: v }) });
+    box.textContent = st.includes(null) ? 'Numero non valido' : `Con questi numeri, per ${p.n || 30} ospiti: ${String(rgQty(rgCalc(p.n || 30, st), c.unit)).replace(/&nbsp;/g, ' ')}`; }); }
+function rgRead() { const e = cur(), p = e.p, ed = p.ed; if (!ed) return; const t = $('rgT'), m = $('rgM'), o = $('rgOn'); if (t) ed.testo = t.value; if (m) ed.motivo = m.value; if (o) ed.attiva = o.checked;
+  ed.steps = ed.steps.map((st, ci) => st.map((s, si) => { const i = $('rgS_' + ci + '_' + si); if (!i) return s; const v = rgNum(i.value); return v === null ? s : ('mul' in s ? { mul: v } : { div: v }) })); }
 SCREENS.cpast = { title: () => 'Eventi catering', c: '--cat', render() {
   const top = head('Catering', 'Eventi passati e prossimi');
   if (!isChef()) return `<div class="page">${backBtn()}${top}<p class="note">Solo per lo Chef.</p></div>`;
@@ -645,6 +699,26 @@ const A = {
     openTab('recipe', s.id, { s: 'recipe', p: { id: s.id, name: s.name, factor: s.factor, subWarn: s.warn, prep: '', tab: p.tab } }); },
   openSubId(el) { const f = num(el.dataset.f); openTab('recipe', el.dataset.r, { s: 'recipe', p: { id: el.dataset.r, factor: f > 0 ? f : 1, subWarn: null, prep: '', tab: cur().p.tab } }); },
   rcTab(el) { cur().p.tab = el.dataset.k; render(true); },
+  openRegole() { openTab('cregole', 'list', { s: 'cregole', p: {} }); },
+  regoleOspiti(el) { rgRead(); cur().p = Object.assign(cur().p || {}, { n: Number(el.dataset.k) || 30 }); render(true); },
+  rgFilt(el) { rgRead(); cur().p = Object.assign(cur().p || {}, { f: el.dataset.k }); render(true); },
+  rgEdit(el) { const p = cur().p = cur().p || {}, d = API.peek('catering_plan', { regole: true, ospiti: p.n || 30 }), r = d && d.regole.find(x => x.chiave === el.dataset.k); if (!r) return;
+    p.ed = { k: r.chiave, testo: r.testo_chef || '', attiva: r.attiva, motivo: '', err: '', busy: false, steps: r.componenti.map(c => JSON.parse(JSON.stringify(c.steps || []))) }; render(true); setTimeout(() => { const x = $('rgT'); if (x) x.focus(); }, 30); },
+  rgCancel() { cur().p.ed = null; render(true); },
+  async rgStor(el) { const p = cur().p = cur().p || {}, k = el.dataset.k; p.stor = p.stor || {}; if (p.stor[k]) { delete p.stor[k]; render(true); return; }
+    try { const r = await API.call('catering_plan', { regola_storico: true, chiave: k }); p.stor[k] = r.storico; } catch (e) { if (e.status !== 401) toast(errText(e)); } render(true); },
+  async rgSave(el) { const p = cur().p, ed = p.ed; if (!isChef() || !ed || ed.busy) return; rgRead(); ed.err = '';
+    const d = API.peek('catering_plan', { regole: true, ospiti: p.n || 30 }), r = d.regole.find(x => x.chiave === ed.k);
+    for (const st of ed.steps) for (const s of st) if (('mul' in s || 'div' in s) && !(Object.values(s)[0] > 0)) { ed.err = 'Ogni numero deve essere maggiore di zero.'; render(true); return; }
+    if (ed.motivo.trim().length < 3) { ed.err = 'Scrivi perché cambi la regola.'; render(true); return; }
+    const campi = {}; if (ed.testo !== (r.testo_chef || '')) campi.testo_chef = ed.testo; if (ed.attiva !== r.attiva) campi.attiva = ed.attiva;
+    if (JSON.stringify(ed.steps) !== JSON.stringify(r.componenti.map(c => c.steps))) campi.componenti = r.componenti.map((c, i) => Object.assign({ title: c.title, unit: c.unit, steps: ed.steps[i] }, c.tipo === 'ricetta' ? { recipe_id: c.ricetta_id } : { ingredient_id: c.ingrediente_id }));
+    if (!Object.keys(campi).length) { ed.err = 'Non hai cambiato niente.'; render(true); return; }
+    ed.busy = true; render(true);
+    try { const x = await API.call('catering_plan', { regola_salva: true, chiave: ed.k, campi, motivo: ed.motivo.trim() });
+      if (!x.ok) { ed.busy = false; ed.err = x.errore || 'Non salvato.'; render(true); return; }
+      API.forget('catering_plan'); p.stor = {}; p.ed = null; toast('Salvato, con storico'); render(true); }
+    catch (e) { ed.busy = false; if (e.status !== 401) ed.err = errText(e); render(true); } },
   openPast() { openTab('cpast', 'list', { s: 'cpast', p: {} }); },
   openPlan(el) { openTab('cplan', el.dataset.id, { s: 'cplan', p: { id: el.dataset.id } }); },
   cplanSeg(el) {
@@ -731,6 +805,7 @@ function findResults(q) {
   ((API.peek('recipes') || {}).recipes || []).filter(x => hit(x.title)).slice(0, 10).forEach(x => out.push(`<button class="row" data-a="openRecipe" data-r="${x.id}"><span class="main"><div class="name">${esc(I.dn(x.title))}</div><div class="meta">${t('recipe_word')} · ${esc(cat(x.category))}</div></span><span class="chev">›</span></button>`));
   return out.length ? `<div class="list">${out.join('')}</div>` : `<p class="note">${esc(t('nothing_for', { q }))}</p>`;
 }
+document.addEventListener('input', ev => { const i = ev.target; if (i && i.id && i.id.startsWith('rgS_')) rgPreview(); });   // B-193: anteprima dei numeri mentre si scrive
 document.addEventListener('click', ev => { const el = ev.target.closest('[data-a]'); if (!el) return; const f = A[el.dataset.a]; if (f) { ev.preventDefault(); f(el); } });
 window.addEventListener('resize', layout);
 
