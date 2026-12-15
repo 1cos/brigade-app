@@ -15,10 +15,11 @@ import * as KITCHEN from './kitchen.ts'
 import * as SERVICE from './service.ts'
 import * as P from './planner_core.ts'                     // B-25 Planner 14 giorni (solo regole di visibilità e stato giorno)
 import * as CP from './catering_plan.ts'                   // B-25 passo 1: Catering Production/Shopping/Cost, solo lettura, solo Chef
+import * as DX from './duet_extra.ts'                       // B-133b: letture per Claude Duet
 import * as CC from './catering_cost.ts'                   // B-99c «Food cost catering» (solo Chef)
 import { resumi } from '../_shared/tec_resumo.js'
 
-const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1'
+const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1+b193'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const PEPPER = Deno.env.get('BRIGADE_RATE_PEPPER') ?? ''
@@ -28,10 +29,27 @@ const UNITS = ['kg', 'g', 'lb', 'oz', 'L', 'ml', 'qt', 'gal', 'each', 'pz', 'por
 
 const svc = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, { auth: { persistSession: false } })
 
-type User = { id: number; name: string; lang: string | null; station: string | null; role: 'chef' | 'staff'; session_id: string }   // B-63: nel database c'è anche 'assistente' (bloccato sotto)
+type User = { id: number; name: string; lang: string | null; station: string | null; role: 'chef' | 'staff'; session_id: string; muse?: boolean; duet?: boolean }   // B-63: nel database c'è anche 'assistente' (bloccato sotto)
 // B-63: il ruolo «assistente» (T.E.C. per Max) può usare SOLO queste operazioni. Tutto il resto: 403.
 const TEC_OPS = new Set(['me', 'tec_leggi', 'tec_prova', 'tec_salva_bozza', 'tec_proposta_nuova', 'sb', 'tec_cucina'])   // B-86: 'sb' = monitor camerieri a voce; B-91: 'tec_cucina' = letture della cucina (sola lettura)
 
+// MUSE (B-132, specifica di Max 23/11): chiave API dedicata, ruolo assistente «Muse». Può SOLO queste operazioni: letture + salvataggio vero (reversibile) di ricette, Food Cost Catering e monitor. Mai cancellare, mai Tripleseat, mai contabilità, mai utenti/PIN. Fuori elenco: 403.
+const MUSE_OPS = new Set(['me', 'recipes', 'recipe', 'recipe_tree', 'recipe_cost', 'ingredients', 'ingredient', 'catering', 'catering_plan', 'tec_cucina',
+  'mre_list', 'mre_recipe', 'mre_ingredients', 'mre_publications', 'mre_prepare_edit', 'mre_new', 'mre_salva', 'mre_restore_official',
+  'cc_load', 'cc_history', 'cc_recipe', 'cc_save', 'sb', 'tripleseat_importi',
+  // B-132 (01/12, Max: «non limitiamo troppo Muse»): stesse LETTURE di Duet, sola lettura
+  'planner', 'turni', 'eventi', 'evento', 'eventi_novita', 'prezzi_fatture', 'vendite_piatti',
+  // 01/12 (Max «inseriamo questi 3»): scarichi POS, be_ready, turni fino a 30 giorni (planner con days)
+  'scarichi', 'be_ready',
+  // 01/12 (richiesta di Muse, Max «voglio che tu lo faccia»): collegare righe fattura non collegate a un articolo esistente (registro + annullo)
+  'fattura_collega', 'fattura_scollega',
+  // 01/12 (Max: «deve saper scrivere e pubblicare»): tutto il percorso ricette (bozza, anteprima, pubblica, traduzioni, controlli, abbinamenti acquisti) + letture cucina
+  'mre_publish', 'mre_publish_preview', 'mre_save_draft', 'mre_discard', 'mre_check_diffs', 'mre_production', 'mre_suggest', 'mre_decide', 'mre_review',
+  'mre_purchase_match', 'mre_match_decide', 'mre_translate', 'knowledge', 'knowledge_gaps', 'completeness', 'smart_checklist', 'cucina_oggi',   // B-192 passo 5 (01/12): aggregata di sola lettura, stessi dati di smart_checklist/be_ready (gia' leggibili da Muse e Duet)
+  // 01/12 (Max «ok per gli alias al POS»): regole modificatore, scritte non coperte, alias con registro e annullo
+  'pos_regole', 'pos_scritte', 'pos_alias_aggiungi', 'pos_alias_rimuovi'])
+// DUET (B-133b): le operazioni di Muse + sola lettura su turni, banchetti, novità, prezzi da fatture, vendite. Muse NON le ha.
+const DUET_OPS = new Set([...MUSE_OPS])   // dal 01/12 Muse e Duet hanno le stesse operazioni
 class HttpError extends Error { constructor(public status: number, public code: string) { super(code) } }
 const deny = (code = 'unauthorized') => new HttpError(401, code)
 const bad = (code: string) => new HttpError(400, code)
@@ -40,7 +58,7 @@ const forbid = () => new HttpError(403, 'forbidden')
 function cors(origin: string) {
   return {
     'Access-Control-Allow-Origin': ORIGINS.includes(origin) ? origin : ORIGINS[0],
-    'Access-Control-Allow-Headers': 'authorization, content-type, x-client-info, apikey',
+    'Access-Control-Allow-Headers': 'authorization, content-type, x-client-info, apikey, x-muse-key',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
     'Vary': 'Origin',
     'Content-Type': 'application/json',
@@ -77,6 +95,34 @@ async function auth(req: Request): Promise<User> {
     await svc.from('app_sessions').update({ last_seen_at: now.toISOString(), expires_at: exp.toISOString() }).eq('id', s.id)
   }
   return { id: u.id, name: u.name, lang: u.lang, station: u.default_station, role: a.app_role, session_id: s.id }
+}
+
+/** MUSE: chiave API nell'intestazione X-Muse-Key. Si confronta l'impronta (sha256) con il segreto MUSE_KEY_HASH, a tempo costante. Chiave sbagliata → 401 senza dire perché; dopo 5 sbagli al giorno dallo stesso indirizzo → 429. */
+async function museAuth(req: Request, key: string): Promise<User> {
+  const ip = (req.headers.get('x-forwarded-for') || '').split(',')[0].trim() || 'no-ip'
+  const day = new Date().toISOString().slice(0, 10)
+  const netKey = (await sha256hex(`${PEPPER}::muse:${ip}:${day}`)).slice(0, 48)
+  const since = new Date(Date.now() - 86400_000).toISOString()
+  const prev = await svc.from('brigade_login_attempts').select('id', { count: 'exact', head: true }).eq('bucket_type', 'net').eq('identifier_hash', netKey).eq('success', false).gte('attempted_at', since)
+  if ((prev.count || 0) >= 5) throw new HttpError(429, 'too_many')
+  const want = (Deno.env.get('MUSE_KEY_HASH') || '').toLowerCase(), got = await sha256hex(key.trim())
+  let diff = want.length === got.length ? 0 : 1
+  for (let i = 0; i < got.length; i++) diff |= (want.charCodeAt(i) || 0) ^ got.charCodeAt(i)
+  if (!want || diff !== 0) {
+    await svc.rpc('brigade_check_and_record_attempt', { p_net_key: netKey, p_install_key: null, p_success: false })      // il tentativo sbagliato resta nel registro
+    throw deny()
+  }
+  const id = Number(Deno.env.get('MUSE_USER_ID') || '0')
+  if (!Number.isInteger(id) || id <= 0) throw deny()
+  return { id, name: 'Muse', lang: 'it', station: null, role: 'assistente' as unknown as 'chef', session_id: 'muse', muse: true }
+}
+
+/** DUET (B-133): accesso di Claude Duet tramite connettore. Il lasciapassare (header X-Duet-Token, messo dalla funzione brigade-mcp) si confronta per impronta con la tabella duet_oauth; stessi permessi di Muse (elenco MUSE_OPS), firma «Duet». */
+async function duetAuth(token: string): Promise<User> {
+  if (!/^[0-9a-f]{64}$/.test(token)) throw deny()
+  const r = must(await svc.from('duet_oauth').select('id,expires_at,revoked_at').eq('kind', 'access').eq('hash', await sha256hex(token)).maybeSingle()) as any
+  if (!r || r.revoked_at || new Date(r.expires_at) <= new Date()) throw deny()
+  return { id: 9002, name: 'Duet', lang: 'it', station: null, role: 'assistente' as unknown as 'chef', session_id: 'duet', muse: true, duet: true }
 }
 
 async function login(req: Request, body: any) {
@@ -227,13 +273,14 @@ async function prepDetail(u: User, id: number) {
 
 /* B-25 Planner (Max GO 22/11/2026): 14 giorni da 7shifts (turni_oggi, cucina BOH, nessuna paga). Lo Chef vede tutti i turni; lo staff SOLO i propri
    (nessuna visibilità sui colleghi). Un giorno senza turni pubblicati NON è «libero»: oltre l'ultimo giorno pubblicato (o con sole bozze) è «non ancora pubblicato». */
-async function planner(u: User) {
-  const t = today(), end = addDays(t, 13), isChef = u.role === 'chef'
+async function planner(u: User, body: any = {}) {
+  const nd = Math.min(30, Math.max(1, Math.floor(Number(body?.days)) || 14))   // 14 giorni di serie; fino a 30 su richiesta
+  const t = today(), end = addDays(t, nd - 1), isChef = u.role === 'chef'
   const sn = must(await svc.from('users').select('schedule_name').eq('id', u.id).maybeSingle()) as any
   const me = P.norm(sn?.schedule_name)
   const gi = must(await svc.from('turni_giorni').select('giorno,pubblicati,bozze,letto_il').gte('giorno', t).lte('giorno', end).order('giorno')) as any[]
   const rows = must(await svc.from('turni_oggi').select('giorno,inizio,fine,ruolo,nome,stato,letto_il').gte('giorno', t).lte('giorno', end).neq('stato', 'cancellato').order('inizio')) as any[]
-  const days = P.buildDays(t, gi, rows, me, isChef)
+  const days = P.buildDays(t, gi, rows, me, isChef, nd)
   const readAt = [...gi.map(g => g.letto_il), ...rows.map(r => r.letto_il)].filter(Boolean).sort().pop() || null
   return { ok: true, today: t, scope: isChef ? 'all' : 'mine', linked: isChef || !!me, read_at: readAt, days }
 }
@@ -323,6 +370,26 @@ async function tecCucina(u: User, body: any) {
   return { ok: true, cosa, risultato: resumi(r) }
 }
 
+/* ---------- Muse (24/11, Max): importi dei BEO di Tripleseat — SOLA LETTURA, da dati già in Brigade (events.total_amount + ultima lettura tripleseat_shadow_events). Nessun accesso a Tripleseat. ---------- */
+async function tripleseatImporti(body: any) {
+  const ts = body?.ts_event_id ? Number(body.ts_event_id) : null
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(body?.date || '')) ? String(body.date) : null
+  if (!ts && !date) throw bad('bad_args')
+  let q = svc.from('events').select('id,name,event_date,status,guest_count,tripleseat_id,total_amount')
+  q = ts ? q.eq('tripleseat_id', String(ts)) : q.eq('event_date', date)
+  const ev = must(await q.order('event_date').limit(50)) as any[]
+  const num = (v: any) => (v === null || v === undefined || v === '' ? null : Number(v))
+  const eventi = await Promise.all(ev.map(async e => {
+    const tid = Number(e.tripleseat_id) || null
+    const row = tid ? (must(await svc.from('tripleseat_shadow_events').select('fetched_at,payload').eq('ts_event_id', tid).order('fetched_at', { ascending: false }).limit(1)) as any[])[0] : null
+    const p = row ? row.payload || {} : null
+    return { nome: e.name, data: e.event_date, stato: e.status, ospiti: e.guest_count, tripleseat_id: tid, totale_in_brigade: num(e.total_amount),
+      tripleseat: p ? { letto_il: row.fetched_at, stato: p.status || null, totale_beo: num(p.grand_total), acconto: num(p.deposit_amount), residuo: num(p.amount_due), importo_attuale: num(p.actual_amount), minimo_food_bev: num(p.food_and_beverage_min),
+        tasse_mance_altro: Array.isArray(p.billing_totals) ? p.billing_totals.map((b: any) => ({ voce: b.name, totale: num(b.total) })) : [] } : null }
+  }))
+  return { ok: true, eventi, nota: 'Solo lettura. totale_beo = totale del contratto; acconto e residuo sono quelli letti alla data «letto_il»: NON sono il pagato finale.' }
+}
+
 /* ---------- router ---------- */
 Deno.serve(async (req: Request) => {
   const origin = req.headers.get('origin') ?? ''
@@ -335,8 +402,11 @@ Deno.serve(async (req: Request) => {
     const op = body?.op
     if (op === 'ping') return new Response(JSON.stringify({ ok: true, build: BUILD }), { headers: H })
     if (op === 'login') return new Response(JSON.stringify(await login(req, body)), { headers: H })
-    const u = await auth(req)
-    if ((u.role as string) === 'assistente' && !TEC_OPS.has(op)) throw forbid()
+    const mk = req.headers.get('x-muse-key'), dk = req.headers.get('x-duet-token')
+    let u = dk ? await duetAuth(dk) : mk ? await museAuth(req, mk) : await auth(req)
+    if (u.muse) { if (!(u.duet ? DUET_OPS : MUSE_OPS).has(op)) throw forbid() }
+    else if ((u.role as string) === 'assistente' && !TEC_OPS.has(op)) throw forbid()
+    if (u.muse && op !== 'me') u = { ...u, role: 'chef' }     // le funzioni chiedono «chef»: l'elenco MUSE_OPS qui sopra è già il confine
     let out: unknown
     switch (op) {
       case 'tec_cucina': out = await tecCucina(u, body); break
@@ -352,7 +422,7 @@ Deno.serve(async (req: Request) => {
       case 'recipe_tree': out = await recipeTree(u, String(body.id || '')); break
       case 'recipe_cost': out = await recipeCost(u, String(body.id || '')); break
       case 'prep': out = await prepDetail(u, Number(body.id)); break
-      case 'planner': out = await planner(u); break
+      case 'planner': out = await planner(u, body); break
       case 'catering': out = await catering(u); break
       case 'act': out = await act(u, body); break
       case 'office': out = await OFFICE.office(u, svc); break
@@ -362,6 +432,8 @@ Deno.serve(async (req: Request) => {
       case 'knowledge': out = await KITCHEN.knowledge(u, String(body.id || ''), svc); break
       case 'knowledge_gaps': out = await KITCHEN.knowledgeGaps(u, svc); break
       case 'smart_checklist': out = await KITCHEN.smartChecklist(u, body, svc); break
+      case 'be_ready': out = await KITCHEN.beReadyOp(u, body, svc); break
+      case 'cucina_oggi': out = await KITCHEN.cucinaOggi(u, body, svc); break   // B-192 passo 5 (01/12): aggregata, sola lettura, solo Chef (non e nelle liste Muse/Duet)
       case 'mre_list': out = await MRE.mreList(u, svc); break
       case 'mre_recipe': out = await MRE.mreRecipe(u, String(body.id || ''), svc); break
       case 'mre_ingredients': out = await MRE.mreIngredients(u, String(body.q || ''), svc); break
@@ -385,12 +457,26 @@ Deno.serve(async (req: Request) => {
       case 'sb': out = await SERVICE.sb(u as any, body, svc); break                       // B-86: MONITORS + Monitor 3 camerieri
       case 'mre_translate': out = await MRE.mreTranslate(u, body); break
       case 'catering_plan': out = await CP.cateringPlan(u as any, body, svc); break   // B-25 passo 1
+      case 'turni': out = await DX.turni(body, svc); break
+      case 'scarichi': out = await DX.scarichi(body, svc); break
+      case 'pos_regole': out = await DX.posRegole(body, svc); break
+      case 'pos_scritte': out = await DX.posScritte(body, svc); break
+      case 'pos_alias_aggiungi': out = await DX.posAliasAggiungi(body, svc, u.duet ? 'Duet' : 'Muse'); break
+      case 'pos_alias_rimuovi': out = await DX.posAliasRimuovi(body, svc, u.duet ? 'Duet' : 'Muse'); break
+      case 'fattura_collega': out = await DX.fatturaCollega(body, svc, u.duet ? 'Duet' : 'Muse'); break
+      case 'fattura_scollega': out = await DX.fatturaScollega(body, svc, u.duet ? 'Duet' : 'Muse'); break
+      case 'eventi': out = await DX.eventi(body, svc); break
+      case 'evento': out = await DX.evento(body, svc); break
+      case 'eventi_novita': out = await DX.eventiNovita(body, svc); break
+      case 'prezzi_fatture': out = await DX.prezziFatture(body, svc); break
+      case 'vendite_piatti': out = await DX.venditePiatti(body, svc); break
+      case 'tripleseat_importi': if (u.role !== 'chef') throw forbid(); out = await tripleseatImporti(body); break   // Muse, sola lettura
       case 'cc_load': case 'cc_save': case 'cc_history': case 'cc_recipe': case 'cc_import': out = await CC.cc(u as any, body, svc); break   // B-99c
       default: throw bad('bad_op')
     }
     return new Response(JSON.stringify(out), { headers: H })
   } catch (e) {
-    if (e instanceof HttpError || e instanceof MRE.MreError || e instanceof OFFICE.OfficeError || e instanceof KITCHEN.KitchenError || e instanceof SERVICE.ServiceError || e instanceof CC.CostError || e instanceof CP.PlanError) return new Response(JSON.stringify({ ok: false, error: (e as any).code }), { status: (e as any).status, headers: H })
+    if (e instanceof HttpError || e instanceof MRE.MreError || e instanceof OFFICE.OfficeError || e instanceof KITCHEN.KitchenError || e instanceof SERVICE.ServiceError || e instanceof CC.CostError || e instanceof CP.PlanError || e instanceof DX.DuetError) return new Response(JSON.stringify({ ok: false, error: (e as any).code }), { status: (e as any).status, headers: H })
     console.error('[app-api]', (e as Error)?.message || e)
     return new Response(JSON.stringify({ ok: false, error: 'server_error' }), { status: 500, headers: H })
   }

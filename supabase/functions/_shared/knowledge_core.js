@@ -7,6 +7,8 @@
 //   calculated = usage computed from POS × recipes (complete inputs). It is NOT a count: only "counted" stock is physical.
 // NO SILENT ASSUMPTIONS: nothing here invents a pack, a weight, a price or a quantity. Pure functions, no I/O:
 // the server runs them on live data, the tests on read-only dumps. Prices/vendors/invoices only when chef = true.
+import { SHARED } from './kitchen_config.js'
+import * as PN from './pos_names.js'
 import { ingredientCard } from './kitchen_core.js'
 import { normUnit, dimOf, subFraction } from './mre_engine.js'
 
@@ -54,7 +56,8 @@ export function lineAmount(l) {
 
 /* ---------------- vendor names: the name the Chef knows, the technical one kept as reference ----------------
    Display only. Invoices, aliases and prices keep matching on the technical name stored in Brigade. */
-export const VENDOR_DISPLAY = { "Hardie's Fresh Foods / Dairyland Produce": "Chef's Warehouse" }
+import { VENDOR_DISPLAY as CFG_VENDOR } from './kitchen_config.js'
+export const VENDOR_DISPLAY = CFG_VENDOR
 export const vendorName = v => VENDOR_DISPLAY[v] || v
 
 /* ---------------- one vendor row: pack, price and coherence ---------------- */
@@ -145,7 +148,8 @@ export function dishesUsing(id, bom, recipes, yields) {
   Object.values(out).forEach(o => o.paths.sort())
   return Object.values(out).sort((a, b) => a.title.localeCompare(b.title) || a.recipe_id.localeCompare(b.recipe_id) || a.unit.localeCompare(b.unit))
 }
-export const posNames = r => String((r && r.pos_name) || '').split('|').map(x => x.trim()).filter(Boolean)
+const posNamesLegacy = r => String((r && r.pos_name) || '').split('|').map(x => x.trim()).filter(Boolean)   // codice di prima (interruttore SHARED.pos_names = false)
+export const posNames = r => SHARED.pos_names ? PN.posNames(r) : posNamesLegacy(r)
 
 /* ---------------- the card ---------------- */
 /**

@@ -25,23 +25,10 @@ export const STEPS = Object.freeze({
   3: { name: 'Stock & production', active: false, built: false, records: ['ready_count', 'production', 'yield_lot', 'stock_move'] },
 })
 
-/* Margins per item and weekday (R1.11 study on POS 9/6 → 15/10/2026, 13–15 samples per weekday; ~/brigade-audit-work/b51/r111).
-   lobster: thawed the same morning in ~15 min, more can be thawed during service → prudent. Friday a bit more: the
-   leftovers can serve Saturday. Saturday prudent (+5%). shrimp: for today (Chef 16/10, fish prepared in the morning).
-   arrabbiata: cannot be made in the middle of service → more cover. gnocco: the 2 kg batch decides, the margin barely matters.
-   calamari / salmon / branzino whole: R1.11b study (~/brigade-audit-work/b51/r111/fish_eval.mjs). */
-export const MARGINS = Object.freeze({
-  lobster:    { weekday: 0.10, 5: 0.25, 6: 0.05 },
-  shrimp:     { weekday: 0.15, 5: 0.25, 6: 0.15 },
-  gnocco:     { weekday: 0.25, 5: 0.25, 6: 0.25 },
-  arrabbiata: { weekday: 0.25, 5: 0.30, 6: 0.20 },
-  calamari:   { weekday: 0.15, 5: 0.15, 6: 0.10 },
-  salmon:     { weekday: 0, 5: 0.25, 6: 0 },               // small numbers (2–4 a day): rounding up to whole filets already covers
-  branzino_filet: { weekday: 0.25, 5: 0.30, 6: 0.30 },     // R1.11.3: Siciliana × 1 filet (Chef). Backtest 9/6→15/10 (~/brigade-audit-work/b51/r112/filet_margin.mjs):
-                                                            // short Mon–Thu 10/58, Fri 3/14, Sat 1/13; a filet thaws in ~10 min, so a short day is fixed in service
-  branzino_whole: { weekday: 0, 5: 0, 6: 0 },              // 0–3 a day: rounding up to a whole fish already covers
-})
-export const DEFAULT_MARGIN = 0.15
+/* Margins per item and weekday: the values now live in kitchen_config.js (B-192 step 1). */
+import { MARGINS as CFG_MARGINS, DEFAULT_MARGIN as CFG_DEFAULT } from './kitchen_config.js'
+export const MARGINS = CFG_MARGINS
+export const DEFAULT_MARGIN = CFG_DEFAULT
 export function marginFor(key, iso) { const m = MARGINS[key]; if (!m) return DEFAULT_MARGIN; const w = dow(iso); return m[w] != null ? m[w] : m.weekday }
 
 /* Checklist items per station. Station = where the prep is used for TODAY's service (Chef 16/10, R1.11.2):
@@ -187,7 +174,8 @@ export function stationPriorities(data) {
     const f = day ? forecastDay(rows, day, open, marginFor(it.key, day)) : null
     // never a number when a dish that SELLS has no reliable amount per portion: it would be too low (Chef 16/10: don't invent)
     const soldMissing = rows.filter(r => r.d.per_portion == null && Object.keys(r.per).length)
-    const need = f && f.forecast != null && !soldMissing.length ? f.forecast : null
+    const dm = data.demand && data.demand[it.key]   // passo 3: il numero arriva da be_ready (max-8 POS / P90 dove approvato); senza data.demand = calcolo di sempre
+    const need = soldMissing.length ? null : dm ? (dm.need == null ? null : dm.need) : f && f.forecast != null ? f.forecast : null
     const pieces = need == null ? null : need > 0 ? Math.max(1, Math.ceil(need / it.step - 1e-9)) : 0   // -1e-9: 109 / 21.8 is 5, not 6
     const qty = pieces == null ? null : r1(pieces * it.step)
     const card = { key: it.key, ask: it.ask, what: it.what, unit: it.unit, how: it.how || null, thaw_min: it.thaw_min || null,
@@ -196,9 +184,10 @@ export function stationPriorities(data) {
       status: need == null ? 'missing' : missing.length ? 'partial' : 'estimated', level: 1,
       // Step 2 (built, switched off): the question it would ask instead of the tick
       confirm: { question: 'how_many_ready', unit: it.unit === 'pz' ? 'pz' : 'kg' },
-      why: { method: `mean of the last ${SAMPLES} same weekdays (POS) × recipe amount per portion, + ${Math.round((f ? f.margin : DEFAULT_MARGIN) * 100)}% margin (${f ? f.weekday : '—'})`,
-        margin: f ? Math.round(f.margin * 100) : null,
-        day: f ? { day: f.day, weekday: f.weekday, mean: f.mean == null ? null : r1(f.mean), forecast: f.forecast == null ? null : r1(f.forecast), trend: f.trend == null ? null : Math.round(f.trend * 100), samples: f.samples.map(s => ({ date: s.date, amount: r1(s.amount), portions: s.portions })) } : null,
+      why: { method: dm ? `${dm.variant === 'p90' ? '90th percentile' : 'maximum'} of the last 8 same weekdays (POS) × recipe amount per portion (Be Ready With, no extra margin; ${f ? f.weekday : '—'})` : `mean of the last ${SAMPLES} same weekdays (POS) × recipe amount per portion, + ${Math.round((f ? f.margin : DEFAULT_MARGIN) * 100)}% margin (${f ? f.weekday : '—'})`,
+        margin: dm ? 0 : f ? Math.round(f.margin * 100) : null,
+        day: f && dm ? { day: f.day, weekday: f.weekday, mean: dm.need == null ? null : r1(dm.need), forecast: dm.need == null ? null : r1(dm.need), trend: null, samples: dm.series.map(s => ({ date: s.date, amount: s.amount, portions: s.portions })) }
+          : f ? { day: f.day, weekday: f.weekday, mean: f.mean == null ? null : r1(f.mean), forecast: f.forecast == null ? null : r1(f.forecast), trend: f.trend == null ? null : Math.round(f.trend * 100), samples: f.samples.map(s => ({ date: s.date, amount: r1(s.amount), portions: s.portions })) } : null,
         dishes: counted.map(r => ({ title: r.d.title, per_portion: r1(r.d.per_portion), unit: r.d.unit, path: r.d.paths[0], source: (r.d.addon ? 'POS modifiers' : 'POS menu items') + (r.d.chef ? ' · ' + r.d.chef : '') })),
         chef_ref: day && it.ref ? refFor(it, day) : null,
         not_counted: missing.map(d => `${d.title}: ${d.why[0] || 'amount per portion missing'}`).concat(it.not_counted || []),
