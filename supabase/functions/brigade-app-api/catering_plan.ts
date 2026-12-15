@@ -1,4 +1,4 @@
-// CATERING B-25 passo 1 (Max 22/11/2026): eventi anche PASSATI + Production / Shopping / Cost evento, SOLA LETTURA, SOLO Chef.
+// CATERING B-25 passo 1 (Max 22/11/2026): eventi anche PASSATI + Production / Shopping / Cost evento, SOLO Chef (sola lettura; UNICA scrittura: regola_salva di B-193, con storico nel database).
 // Nessun motore nuovo: usa le funzioni che Brigade ha già nel database (catering_event_plan = piano + spesa + costo FC05,
 // STABLE cioè non scrive) e i collegamenti piatto → ricetta già salvati (catering_dish_links). Nessuna scrittura, nessun prezzo allo staff.
 type U = { id: number; name: string; role: string }
@@ -48,8 +48,36 @@ async function plan(id: string, svc: any) {
     menu_lines: menuLines, menu_not_linked: missing, costo: cr.data || null }
 }
 
+/** B-193 (COPIA, non installata): REGOLE BANCHETTI. Un solo posto = tabella catering_regole (la stessa che legge il food cost). Tutta la logica è nel database
+ *  (funzioni catering_regole_elenco / catering_regola_storico / catering_regola_salva): qui solo controllo di chi chiede e passaggio dei dati. */
+async function regole(b: any, svc: any) {
+  const n = Math.max(1, Math.min(300, Number(b?.ospiti) || 30))
+  const r = await svc.rpc('catering_regole_elenco', { p_ospiti: n })
+  if (r.error) throw new Error('catering_regole_elenco: ' + r.error.message)
+  return r.data
+}
+async function regolaStorico(b: any, svc: any) {
+  const k = String(b?.chiave || ''); if (!k || k.length > 60) throw new PlanError(400, 'bad_key')
+  const r = await svc.rpc('catering_regola_storico', { p_chiave: k })
+  if (r.error) throw new Error('catering_regola_storico: ' + r.error.message)
+  return { ok: true, chiave: k, storico: r.data }
+}
+/** Salva SOLO: frase dello Chef, nota, stato, acceso/spento e i numeri del calcolo. Il nome di chi modifica è quello dell'utente autenticato, mai quello scritto dal telefono. */
+async function regolaSalva(u: U, b: any, svc: any) {
+  if ((u as any).muse) throw new PlanError(403, 'forbidden')   // pacchetto di pubblicazione: Muse e Duet (promossi a «chef» dal server) NON possono cambiare le regole; solo lo Chef dall'app
+  const k = String(b?.chiave || ''); if (!k || k.length > 60) throw new PlanError(400, 'bad_key')
+  const campi = b?.campi && typeof b.campi === 'object' && !Array.isArray(b.campi) ? b.campi : null
+  if (!campi) throw new PlanError(400, 'bad_fields')
+  const r = await svc.rpc('catering_regola_salva', { p_chiave: k, p_campi: campi, p_chi: u.name, p_motivo: String(b?.motivo || '').slice(0, 300) })
+  if (r.error) throw new Error('catering_regola_salva: ' + r.error.message)
+  return r.data
+}
+
 export async function cateringPlan(u: U, b: any, svc: any) {
   chef(u)
+  if (b?.regole) return await regole(b, svc)
+  if (b?.regola_storico) return await regolaStorico(b, svc)
+  if (b?.regola_salva) return await regolaSalva(u, b, svc)
   if (b?.id) return await plan(String(b.id), svc)
   return await list(svc)
 }

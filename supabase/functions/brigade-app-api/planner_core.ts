@@ -4,11 +4,11 @@
 export const norm = (x: unknown) => String(x || '').toLowerCase().replace(/\s+/g, ' ').trim()
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 // deno-lint-ignore no-explicit-any
-export function buildDays(t: string, gi: any[], rows: any[], me: string, isChef: boolean) {
+export function buildDays(t: string, gi: any[], rows: any[], me: string, isChef: boolean, n = 14) {
   const visible = rows.filter(r => isChef || (me && norm(r.nome) === me))
   const horizon = [...gi.filter(g => g.pubblicati > 0).map(g => g.giorno), ...rows.map(r => r.giorno)].sort().pop() || null
   const days = []
-  for (let i = 0; i < 14; i++) {
+  for (let i = 0; i < n; i++) {
     const d = addDays(t, i), g = gi.find(x => x.giorno === d)
     const published = g ? g.pubblicati > 0 : rows.some(r => r.giorno === d)
     const state = published ? 'pubblicato' : (g && g.bozze > 0) || !horizon || d > horizon ? 'non_ancora_pubblicato' : 'nessun_turno'

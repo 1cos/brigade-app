@@ -6,26 +6,20 @@
 // STEP A (Chef Max GO 20/10/2026, CD-066): ONE source. A recipe is always READ FRESH from Brigade's official tables
 // (recipes, recipe_bom, recipe_steps, prep_tasks, recipe_yield) and converted in memory by the shared converter — the lab keeps
 // ONLY drafts and the history of versions. Publishing to the official recipes is LOCKED (needs tests, F6/C-5, backup, new GO).
-import postgres from 'https://deno.land/x/postgresjs@v3.4.4/mod.js'
+import { sql, lab, isUuid } from './lab_db.ts'
 import * as E from '../_shared/mre_engine.js'
 import { buildLabDoc } from '../_shared/mre_import.js'
 import * as PM from '../_shared/purchase_match.js'
 import * as P from '../_shared/mre_publish.js'
 
-const sql = postgres(Deno.env.get('SUPABASE_DB_URL') ?? '', { prepare: false, max: 3, idle_timeout: 20, connect_timeout: 10 })
-type U = { id: number; name: string; role: 'chef' | 'staff' }  // B-63: 'assistente' arriva solo sulle operazioni tec_*
+type U = { id: number; name: string; role: 'chef' | 'staff'; muse?: boolean }  // B-63: 'assistente' arriva solo sulle operazioni tec_*
 export class MreError extends Error { constructor(public status: number, public code: string) { super(code) } }
 const bad = (c: string) => new MreError(400, c)
 const forbid = () => new MreError(403, 'forbidden')
-const isUuid = (s: unknown) => typeof s === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(s)
 const chef = (u: U) => { if (u.role !== 'chef') throw forbid() }
 
-/** Every lab statement: one transaction, role mre_app. */
-function lab<T>(fn: (tx: any) => Promise<T>): Promise<T> {
-  return sql.begin(async (tx: any) => { await tx`set local role mre_app`; return await fn(tx) }) as Promise<T>
-}
 const audit = (tx: any, u: U, op: string, recipe: string | null, detail: unknown) =>
-  tx`insert into mre.audit (user_id, op, recipe_id, detail) values (${u.id}, ${op}, ${recipe}, ${sql.json(detail as any)})`
+  tx`insert into mre.audit (user_id, op, recipe_id, detail) values (${u.id}, ${op}, ${recipe}, ${sql.json((u.muse && detail && typeof detail === 'object' ? { ...(detail as any), da: u.name } : detail) as any)})`
 
 const must = (r: any) => { if (r.error) throw r.error; return r.data || [] }
 /** Official recipes (and every sub-recipe below them), read fresh from Brigade with selects only, converted by the shared
@@ -145,7 +139,7 @@ async function tree(tx: any, svc: any, rootDoc: any, withDrafts: boolean, pre?: 
 const ctxOf = (t: any, drafts = false) => ({ doc: (id: string) => (drafts && t.draftDocs && t.draftDocs[id]) || t.docs[id], facts: (id: string) => t.facts[id], measures: t.measures })
 const LOCK = 'pubblicazione_bloccata'   // step A: nothing is ever published to the official recipes from here
 // MR-04: «Pubblica» exists only when the switch is on (set at installation, Chef's GO). Off = everything exactly as before.
-const publishOn = () => Deno.env.get('MRE_PUBLISH') === 'on'
+const publishOn = (u?: U) => Deno.env.get('MRE_PUBLISH') === 'on' || !!(u && u.muse)   // Muse: il salvataggio diretto è acceso SOLO per la sua chiave (specifica di Max 23/11); per tutti gli altri resta com'era
 function stripPrices(facts: any) { const o: any = {}; for (const k of Object.keys(facts)) { const { price, ...rest } = facts[k]; o[k] = rest } return o }
 const stripEst = (doc: any) => doc && Array.isArray(doc.lines) && doc.lines.some((l: any) => l.est) ? Object.assign({}, doc, { lines: doc.lines.map((l: any) => { const { est, ...rest } = l; return rest }) }) : doc
 function stripEstDocs(docs: any) { const o: any = {}; for (const k of Object.keys(docs || {})) o[k] = stripEst(docs[k]); return o }
@@ -195,7 +189,7 @@ export async function mreList(u: U, svc: any) {
   if (chefU) for (const l of labRows) if (l.lab_only && !l.is_test && (l.draft_version != null || wTitle[l.id]))
     out.push({ id: l.id, title: l.draft_title || (wTitle[l.id] || {}).t, category: l.draft_category || (wTitle[l.id] || {}).c, menu: l.source.kind !== 'prep', prep: l.source.kind === 'prep', archived: false, mre: true, lab_only: true, draft: l.draft_version != null, draft_version: l.draft_version, review: review(l), pending: l.pending, pos_names: l.source.pos_names || null, ...(daTec(l) ? { da_tec: true } : {}) })
   out.sort((a, b) => String(a.draft_title || a.title || '').localeCompare(String(b.draft_title || b.title || ''), 'en', { sensitivity: 'base' }))
-  return { engine: E.MRE_ENGINE_VERSION, source: 'official', publish_locked: !publishOn(), recipes: out, pending: chefU ? labRows.reduce((a: number, r: any) => a + r.pending, 0) : 0 }
+  return { engine: E.MRE_ENGINE_VERSION, source: 'official', publish_locked: !publishOn(u), recipes: out, pending: chefU ? labRows.reduce((a: number, r: any) => a + r.pending, 0) : 0 }
 }
 
 /** Chef's review mark (R1.13): "verified by the Chef" — kept in the lab next to the recipe. It is NOT a publication and
@@ -236,7 +230,7 @@ export async function mreRecipe(u: U, id: string, svc: any) {
     const isChef = u.role === 'chef'
     if (source === 'lab' && !isChef && !(r && r.is_test)) throw new MreError(404, 'not_found')     // proposals are Chef work in progress
     const t = await tree(tx, svc, cur, isChef)
-    const out: any = { engine: E.MRE_ENGINE_VERSION, source, read_at: off.read_at, publish_locked: !(r && r.is_test) && !(publishOn() && (source === 'official' || !!(r && r.source && r.source.lab_only))),
+    const out: any = { engine: E.MRE_ENGINE_VERSION, source, read_at: off.read_at, publish_locked: !(r && r.is_test) && !(publishOn(u) && (source === 'official' || !!(r && r.source && r.source.lab_only))),
       recipe: { id, pilot: r ? r.pilot : false, current_version: r ? r.current_version : 0, linked: !!r, lab_only: !!(r && !r.is_test && r.source && r.source.lab_only), modifier_linked: !!(off.raw && off.raw[id] && off.raw[id].r && off.raw[id].r.modifier_pos_names), review: isChef && r && r.source && r.source.review ? r.source.review : null },
       doc: isChef ? cur : stripEst(cur), docs: isChef ? t.docs : stripEstDocs(t.docs), draft_docs: isChef ? t.draftDocs : {}, facts: isChef ? t.facts : stripPrices(t.facts), measures: t.measures }
     const vers = r ? await tx`select version, state, reason, created_by, created_at, published_by, published_at from mre.versions where recipe_id = ${id} order by version desc` : []
@@ -523,12 +517,12 @@ export async function mreNew(u: U, b: any, svc: any) {
 export async function mrePublications(u: U, b: any) {
   chef(u)
   const id = String(b?.id || ''); if (!isUuid(id)) throw bad('bad_id')
-  if (!publishOn()) return { items: [] }
+  if (!publishOn(u)) return { items: [] }
   return await lab(async tx => ({ items: await tx`select id, at, by_user, draft_version, restored_at, restored_by, created, plan->'summary' as summary, checks from mre.publications where recipe_id = ${id} order by at desc limit 20` }))
 }
 export async function mreRestoreOfficial(u: U, b: any) {
   chef(u)
-  if (!publishOn()) throw new MreError(423, LOCK)
+  if (!publishOn(u)) throw new MreError(423, LOCK)
   const pub = Number(b?.publication); if (!Number.isInteger(pub) || pub <= 0) throw bad('bad_args')
   try {
     return await lab(async tx => {
@@ -883,9 +877,9 @@ export async function tecPropostaNuova(u: U, b: any, svc: any) {
  *  Rifiuta SOLO quantità mancante o unità sconosciuta (una riga in italiano). Il resto salva e resta come avviso («manca»). */
 export async function mreSalva(u: U, b: any, svc: any) {
   chef(u)
-  if (!publishOn()) throw new MreError(423, LOCK)
+  if (!publishOn(u)) throw new MreError(423, LOCK)
   const id = String(b?.id || ''); if (!isUuid(id)) throw bad('bad_id')
-  const reason = String(b?.reason || '').trim().slice(0, 500) || null
+  const reason = ((u.muse ? u.name + ': ' : '') + String(b?.reason || '').trim()).slice(0, 500) || null
   // stato di partenza della bozza: se il salvataggio non riesce si torna ESATTAMENTE a com'era (una ricetta nuova del laboratorio non si perde mai)
   const prior = await lab(async tx => { const [d] = await tx`select version, doc from mre.versions where recipe_id = ${id} and state = 'bozza'`; const [r] = await tx`select source from mre.recipes where id = ${id}`; return { d, labOnly: !!(r && r.source && r.source.lab_only) } })
   const back = async () => { await lab(async tx => {
