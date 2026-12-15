@@ -19,7 +19,7 @@ import * as DX from './duet_extra.ts'                       // B-133b: letture p
 import * as CC from './catering_cost.ts'                   // B-99c «Food cost catering» (solo Chef)
 import { resumi } from '../_shared/tec_resumo.js'
 
-const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1+b193'
+const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1+b193+s2guard'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const PEPPER = Deno.env.get('BRIGADE_RATE_PEPPER') ?? ''
@@ -49,6 +49,9 @@ const MUSE_OPS = new Set(['me', 'recipes', 'recipe', 'recipe_tree', 'recipe_cost
   // 01/12 (Max «ok per gli alias al POS»): regole modificatore, scritte non coperte, alias con registro e annullo
   'pos_regole', 'pos_scritte', 'pos_alias_aggiungi', 'pos_alias_rimuovi'])
 // DUET (B-133b): le operazioni di Muse + sola lettura su turni, banchetti, novità, prezzi da fatture, vendite. Muse NON le ha.
+// S2: letture e scritture riservate a Chef e agenti (Muse/Duet). Mai a staff/assistente.
+const AGENT_ONLY_OPS = new Set(['turni', 'scarichi', 'eventi', 'evento', 'eventi_novita', 'prezzi_fatture', 'vendite_piatti',
+  'fattura_collega', 'fattura_scollega', 'pos_regole', 'pos_scritte', 'pos_alias_aggiungi', 'pos_alias_rimuovi', 'tripleseat_importi'])
 const DUET_OPS = new Set([...MUSE_OPS])   // dal 01/12 Muse e Duet hanno le stesse operazioni
 class HttpError extends Error { constructor(public status: number, public code: string) { super(code) } }
 const deny = (code = 'unauthorized') => new HttpError(401, code)
@@ -406,6 +409,8 @@ Deno.serve(async (req: Request) => {
     let u = dk ? await duetAuth(dk) : mk ? await museAuth(req, mk) : await auth(req)
     if (u.muse) { if (!(u.duet ? DUET_OPS : MUSE_OPS).has(op)) throw forbid() }
     else if ((u.role as string) === 'assistente' && !TEC_OPS.has(op)) throw forbid()
+    // S2 (14/12/2026, audit Brigade v2): operazioni nate per Muse/Duet. Una sessione di persona che non e' Chef non le puo' chiamare (prima nessun controllo: staff con PIN valido leggeva prezzi/vendite/turni e scriveva fatture e alias POS)
+    if (!u.muse && (u.role as string) !== 'chef' && AGENT_ONLY_OPS.has(op)) throw forbid()
     if (u.muse && op !== 'me') u = { ...u, role: 'chef' }     // le funzioni chiedono «chef»: l'elenco MUSE_OPS qui sopra è già il confine
     let out: unknown
     switch (op) {
