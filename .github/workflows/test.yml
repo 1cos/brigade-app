@@ -15,5 +15,6 @@ jobs:
         with: { deno-version: v2.x }
       - run: |
           set -e
-          for t in tests/checklist_core.test.mjs tests/knowledge_core.test.mjs tests/mre_engine.test.mjs; do node $t; done
+          # checklist_core e knowledge_core restano solo locali: leggono dati ricette fuori dal repo (pubblico)
+          for t in tests/mre_engine.test.mjs; do node $t; done
           for t in tests/catering_plan_server.test.ts tests/planner_core.test.ts tests/tec_bozza.test.ts; do deno run -A $t; done
