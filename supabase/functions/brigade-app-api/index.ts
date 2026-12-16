@@ -16,10 +16,11 @@ import * as SERVICE from './service.ts'
 import * as P from './planner_core.ts'                     // B-25 Planner 14 giorni (solo regole di visibilità e stato giorno)
 import * as CP from './catering_plan.ts'                   // B-25 passo 1: Catering Production/Shopping/Cost, solo lettura, solo Chef
 import * as DX from './duet_extra.ts'                       // B-133b: letture per Claude Duet
-import * as CC from './catering_cost.ts'                   // B-99c «Food cost catering» (solo Chef)
+import * as CC from './catering_cost.ts'
+import * as NV from './novita.ts'                              // «Novità da Tripleseat» (16/12/2026, solo Chef)                   // B-99c «Food cost catering» (solo Chef)
 import { resumi } from '../_shared/tec_resumo.js'
 
-const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1+b193+s2guard'
+const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1+b193+s2guard+nov1'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const PEPPER = Deno.env.get('BRIGADE_RATE_PEPPER') ?? ''
@@ -38,7 +39,7 @@ const MUSE_OPS = new Set(['me', 'recipes', 'recipe', 'recipe_tree', 'recipe_cost
   'mre_list', 'mre_recipe', 'mre_ingredients', 'mre_publications', 'mre_prepare_edit', 'mre_new', 'mre_salva', 'mre_restore_official',
   'cc_load', 'cc_history', 'cc_recipe', 'cc_save', 'sb', 'tripleseat_importi',
   // B-132 (01/12, Max: «non limitiamo troppo Muse»): stesse LETTURE di Duet, sola lettura
-  'planner', 'turni', 'eventi', 'evento', 'eventi_novita', 'prezzi_fatture', 'vendite_piatti',
+  'planner', 'turni', 'eventi', 'evento', 'eventi_novita', 'novita_lista', 'prezzi_fatture', 'vendite_piatti',
   // 01/12 (Max «inseriamo questi 3»): scarichi POS, be_ready, turni fino a 30 giorni (planner con days)
   'scarichi', 'be_ready',
   // 01/12 (richiesta di Muse, Max «voglio che tu lo faccia»): collegare righe fattura non collegate a un articolo esistente (registro + annullo)
@@ -137,7 +138,8 @@ async function login(req: Request, body: any) {
   const inst = typeof body?.install_id === 'string' && body.install_id.length >= 8 && body.install_id.length <= 128 ? (await sha256hex(`${PEPPER}::install:${body.install_id}:${day}`)).slice(0, 48) : null
   // same attempt limiter as Brigade's login
   const rate = await svc.rpc('brigade_check_and_record_attempt', { p_net_key: netKey, p_install_key: inst, p_success: false })
-  if (!rate.error && (rate.data as any)?.cooldown === true) return { ok: false, error: 'cooldown' }
+  // fail-closed (audit 15/12/2026): se il limitatore non risponde, NON si lascia provare il PIN
+  if (rate.error || (rate.data as any)?.cooldown === true) return { ok: false, error: 'cooldown' }
   const r = await svc.rpc('app_login', { p_pin: pin, p_user_agent: req.headers.get('user-agent') })
   if (r.error || !(r.data as any)?.ok) return { ok: false }
   EdgeRuntime.waitUntil(svc.rpc('brigade_check_and_record_attempt', { p_net_key: netKey, p_install_key: inst, p_success: true }).then(() => {}, () => {}))
@@ -477,11 +479,12 @@ Deno.serve(async (req: Request) => {
       case 'vendite_piatti': out = await DX.venditePiatti(body, svc); break
       case 'tripleseat_importi': if (u.role !== 'chef') throw forbid(); out = await tripleseatImporti(body); break   // Muse, sola lettura
       case 'cc_load': case 'cc_save': case 'cc_history': case 'cc_recipe': case 'cc_import': out = await CC.cc(u as any, body, svc); break   // B-99c
+      case 'novita_lista': case 'novita_decidi': out = await NV.novita(u as any, body, svc); break   // Novità da Tripleseat
       default: throw bad('bad_op')
     }
     return new Response(JSON.stringify(out), { headers: H })
   } catch (e) {
-    if (e instanceof HttpError || e instanceof MRE.MreError || e instanceof OFFICE.OfficeError || e instanceof KITCHEN.KitchenError || e instanceof SERVICE.ServiceError || e instanceof CC.CostError || e instanceof CP.PlanError || e instanceof DX.DuetError) return new Response(JSON.stringify({ ok: false, error: (e as any).code }), { status: (e as any).status, headers: H })
+    if (e instanceof HttpError || e instanceof MRE.MreError || e instanceof OFFICE.OfficeError || e instanceof KITCHEN.KitchenError || e instanceof SERVICE.ServiceError || e instanceof CC.CostError || e instanceof NV.NovitaError || e instanceof CP.PlanError || e instanceof DX.DuetError) return new Response(JSON.stringify({ ok: false, error: (e as any).code }), { status: (e as any).status, headers: H })
     console.error('[app-api]', (e as Error)?.message || e)
     return new Response(JSON.stringify({ ok: false, error: 'server_error' }), { status: 500, headers: H })
   }

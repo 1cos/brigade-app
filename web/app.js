@@ -361,7 +361,7 @@ SCREENS.catering = { title: () => t('w_cat'), c: '--cat', render() {
   if (!d) return `<div class="page">${top}${waiting('catering')}</div>`;
   return `<div class="page" style="--c:var(--cat)">${top}
     ${isChef() ? `<div class="list"><button class="row" data-a="openRegole"><span class="main"><div class="name">📏 Regole banchetti</div><div class="meta">Quanto prepariamo a ospite per ogni piatto: vedere, verificare, modificare (con storico)</div></span><span class="chev">›</span></button><button class="row" data-a="openPast"><span class="main"><div class="name">📅 Eventi passati e prossimi</div><div class="meta">Production · Shopping · Cost evento, anche per gli eventi già fatti (es. Mason)</div></span><span class="chev">›</span></button></div>` : ''}
-    ${isChef() ? `<div class="list"><button class="row" data-a="openPassati"><span class="main"><div class="name">📊 Food cost catering</div><div class="meta">Tutti gli eventi di Brigade · menu, prezzi e le tue modifiche salvate</div></span><span class="chev">›</span></button></div>` : ''}
+    ${isChef() ? `<div class="list"><button class="row" data-a="openPassati"><span class="main"><div class="name">📊 Food cost catering</div><div class="meta">Tutti gli eventi di Brigade · menu, prezzi e le tue modifiche salvate</div></span><span class="chev">›</span></button><button class="row" data-a="openNovita"><span class="main"><div class="name">🔔 Novità da Tripleseat</div><div class="meta">Menu cambiati dall'ultima volta · una scheda alla volta, decidi tu</div></span><span class="chev">›</span></button></div>` : ''}
     <div class="list">${d.events.map(e => `<button class="row" data-a="openEvent" data-id="${e.id}"><span class="dotc"></span><span class="main"><div class="name">${esc(e.name)}</div><div class="meta">${shortDay(e.date)}${e.time ? ' · ' + esc(String(e.time).slice(0, 5)) : ''}${e.guests ? ' · ' + t('guests', { n: e.guests }) : ''} · ${e.ts_menu ? t('ts_menu') + ' · ' + e.ts_menu.lines.length : I.plural(e.dishes.length, 'dishes')}</div></span><span class="chev">›</span></button>`).join('') || `<div class="row"><span class="main"><div class="meta">${t('no_events')}</div></span></div>`}</div>
   </div>`;
 } };
@@ -517,6 +517,7 @@ SCREENS.cplan = { title: p => { const d = API.peek('catering_plan', { id: p.id }
 
 /* B-99c food cost catering (solo Chef) — pagina in catering_cost.html: legge e salva tramite il server di Brigade */
 const CC_V = Date.now();   // una pagina nuova a ogni apertura di Brigade (GitHub tiene i file 10 minuti in memoria); costante finché l'app resta aperta, così il riquadro non si ricarica da solo
+SCREENS.cnovita = { title: () => 'Novità da Tripleseat', c: '--cat', render() { return `<div class="page" style="--c:var(--cat);max-width:none">${backBtn()}<iframe src="novita.html?v=${CC_V}" title="Novità da Tripleseat" style="width:calc(100% + 32px);margin:0 -16px;height:calc(100vh - 120px);min-height:560px;border:0;background:transparent"></iframe></div>`; } };
 SCREENS.cpassati = { title: () => 'Food cost catering', c: '--cat', render() { return `<div class="page" style="--c:var(--cat);max-width:none">${backBtn()}<iframe src="catering_cost.html?v=${CC_V}" title="Food cost catering" style="width:calc(100% + 32px);margin:0 -16px;height:calc(100vh - 120px);min-height:560px;border:0;background:transparent"></iframe></div>`; } };
 
 /* ============ PLANNER (my shifts; the to-do planner is its own pending module) ============ */
@@ -730,6 +731,7 @@ const A = {
     } else render(true);
   },
   openPassati() { openTab('cpassati', 'list', { s: 'cpassati', p: {} }); },
+  openNovita() { openTab('cnovita', 'list', { s: 'cnovita', p: {} }); },
   openEvent(el) { openTab('event', el.dataset.id, { s: 'event', p: { id: el.dataset.id } }); },
   station(el) { cur().p = Object.assign(cur().p || {}, { st: el.dataset.k }); render(true); },
   refresh() { Object.keys(ERR).forEach(k => delete ERR[k]); API.forget(); render(true); },

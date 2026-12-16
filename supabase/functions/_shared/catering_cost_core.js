@@ -114,8 +114,8 @@ export function suggestRecipes(label, recipes, max = 2) {
 const KNOWN = k => Q.hasRule(k) && !Q.NOT_AUTOMATED[k]
 /** sels: [{name, qty, price?}] righe cucina del menu; guestCount: campo ospiti di Brigade. */
 export function planFromMenu(sels, guestCount, recipes = []) {
-  const d = Q.draftFromLines(sels, guestCount)
-  const out = { guests: d.guests, billed: d.billed, template: !!d.template, dishes: [], skipped_drinks: 0 }
+  const d = Q.draftFromLinesPick(sels, guestCount)
+  const out = { guests: d.guests, billed: d.billed, template: !!d.template, dishes: [], skipped_drinks: 0, pick_headers: d.pick_headers || [] }
   if (d.template || !d.menu.length) return out
   const { lines } = Q.itemsFromMenu(d.menu), used = {}
   const uid = base => { used[base] = (used[base] || 0) + 1; return used[base] === 1 ? base : base + '-' + used[base] }
@@ -124,15 +124,17 @@ export function planFromMenu(sels, guestCount, recipes = []) {
     if (p.kind === 'RECOGNIZED' && p.items.length && p.items.every(([k]) => KNOWN(k))) {
       for (const [key, opt] of p.items) {
         const opts = {}; for (const k of KEEP_OPTS) if (opt && opt[k] != null) opts[k] = opt[k]
-        const pick = /\boption\b|\bchoose\b|\bchoice\b|\bpick\b|\bselect/i.test(l.line || '')   // menu a scelta del cliente: le opzioni NON valgono tutte per tutti gli ospiti
+        const pk = d.pick && d.pick[l.line]
+        const pick = (pk ? pk.over : false) || /\boption\b|\bchoose\b|\bchoice\b|\bpick\b|\bselect/i.test(l.line || '')   // menu a scelta del cliente: le opzioni NON valgono tutte per tutti gli ospiti
         out.dishes.push({ id: uid(slug(key + '-' + (l.line || label))), rule: key, opts: Object.keys(opts).length ? opts : undefined, label, from: l.line, ref: p.ref || null, rkey: rkeyOf(key, opts),
-          ...(pick ? { n0: true, conf: 'Menu a scelta del cliente («option…»): inserisci per quante persone vale questa voce.' } : {}) })
+          ...(pick ? { n0: true, conf: pk ? `Menu a scelta del cliente («${pk.header}»): nel menu ci sono ${pk.listed} piatti per ${pk.n == null ? 'una scelta non ancora fatta' : 'Pick ' + pk.n}; inserisci per quante persone vale questa voce.` : 'Menu a scelta del cliente («option…»): inserisci per quante persone vale questa voce.' } : {}) })
       }
     } else {
       if (DRINK.test(l.line || '') || DRINK.test(label)) { out.skipped_drinks++; continue }
       if (/^(extra|extras)$/i.test(String(l.line || '').trim())) continue
       const cands = suggestRecipes(label, recipes)
-      out.dishes.push({ id: uid(slug('m-' + (l.line || label))), manual: true, label, from: l.line, why: p.why || null,
+      const pk2 = d.pick && d.pick[l.line]
+      out.dishes.push({ id: uid(slug('m-' + (l.line || label))), manual: true, label, from: l.line, why: p.why || null, ...(pk2 && pk2.over ? { n0: true } : {}),
         recs: cands.map(r => r.title), recids: cands.map(r => r.id),
         hint: cands.length ? `Nessuna regola catering per «${label}»${p.why ? ' (' + p.why + ')' : ''}. Ricetta Brigade più vicina (da confermare): ${cands.map(r => r.title).join(' · ')}. Inserisci le porzioni.`
           : `Nessuna regola catering e nessuna ricetta collegata per «${label}»${p.why ? ' (' + p.why + ')' : ''}: aggiungi gli ingredienti o una ricetta con «Aggiungi».` })
@@ -162,6 +164,7 @@ export function buildEvent(e, menu, recipes, curated = null) {
   if (!e.tripleseat_id) notes.push('Evento senza collegamento Tripleseat: nessun menu da leggere.')
   else if (!menu || !menu.docs.length) notes.push('Brigade non ha nessun documento/menu di Tripleseat per questo evento.')
   if (plan.template) notes.push('Il menu non è ancora scelto dal cliente («pick…», «to be chosen»): non invento i piatti.')
+  else if (plan.pick_headers && plan.pick_headers.length) notes.push(`Il menu ha righe «Pick» (${plan.pick_headers.join(' · ')}): i piatti sono tutti elencati; dove sono più del numero Pick servono le persone per ogni voce (non invento le scelte).`)
   if (plan.skipped_drinks) notes.push(`${plan.skipped_drinks} righe di bevande/bar non contate (non sono food cost).`)
   const sync = e.last_synced_at || e.updated_at
   if (sync && Date.now() - Date.parse(sync) > 21 * 86400000 && e.event_date >= new Date().toISOString().slice(0, 10)) notes.push(`Evento fermo in Brigade dal ${dmy(String(sync).slice(0, 10))}: ospiti e menu potrebbero essere vecchi.`)
@@ -201,6 +204,20 @@ export function recipeEntry(r, j) {
   return { id: r.id, t: r.title, g: r.menu_group || r.category || '', cpp, part, col: j.semaforo || null, port, cu, cpu: cu ? Number(j.cost_per_yield_unit) : null, miss: [...new Set(ins.map(i => i[0]).filter(Boolean))].sort().slice(0, 8) }
 }
 
+
+/* ---- mini dolci (Max 16/12/2026): un solo dessert = 1 a persona; due o più dessert nell'evento = 65% degli ospiti ciascuno ---- */
+const MINI = new Set(['mini_tiramisu', 'mini_pannacotta'])
+const DESSERT_RULES = new Set(['cremino', 'mint_bavarese', 'cake', 'tiramisu_truffle_balls'])
+// i cannoli NON contano come secondo dessert (Max 16/12: Peyton&Dan, 125 cannoli chiesti dal cliente = voce extra)
+const DESSERT_LABEL = /dessert|cremino|cake|torta|cheesecake|brownie/i
+/** conta i dessert dell'evento e segna i mini dolci con quanti sono (opts.dolci); chi ha già «pezzi» scritto a mano non si tocca */
+export function applyDolci(dishes) {
+  const minis = dishes.filter(d => d.rule && MINI.has(d.rule))
+  if (!minis.length) return
+  const altri = dishes.filter(d => !(d.rule && MINI.has(d.rule)) && ((d.rule && DESSERT_RULES.has(d.rule)) || DESSERT_LABEL.test(d.label || '')))
+  const k = minis.length + altri.length
+  for (const d of minis) { if (d.opts && d.opts.pezzi) continue; d.opts = { ...(d.opts || {}), dolci: k >= 2 ? 2 : 1 }; d.rkey = rkeyOf(d.rule, d.opts) }
+}
 /* ---- tutti i dati della pagina ---- */
 const SINCE = '2026-09-01'
 /** inputs: { events (righe events), versions (event_document_versions), recipes (id,title,category,menu_group,pos_name,base_servings),
@@ -224,6 +241,7 @@ export function assembleData({ events, versions, recipes, curated = [], invoiceL
       revenue: k.menu_price * k.menu_qty, brigade: k.brigade, source: 'archivio', curated: true, dishes: k.dishes, menu_hash: null })
   }
   out.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.name < b.name ? -1 : 1))
+  for (const e of out) applyDolci(e.dishes)
   const book = priceBook(), tables = {}
   for (const e of out) for (const d of e.dishes) if (d.rule) { const k = d.rkey || rkeyOf(d.rule, d.opts); d.rkey = k
     if (!tables[k]) { const i = k.indexOf('|'); tables[k] = ruleTable(k.slice(0, i), k.slice(i + 1) ? JSON.parse(k.slice(i + 1)) : {}) } }

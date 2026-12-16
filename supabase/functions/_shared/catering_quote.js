@@ -79,6 +79,9 @@ const pizzaSauce = (pr) => (3000 * pr('pelati_gg') + 50 * pr('evo') + 3 * pr('ro
 
 const ceil = (x) => Math.ceil(x - 1e-9)
 const finger = (n) => ceil(n * 1.30)                    // S01
+// Mini dolci (Max 16/12/2026, sostituisce 1,3 a persona): un solo dessert nell'evento = 1 a persona; due o più dessert = 65% degli ospiti per ciascuno, per eccesso.
+// o.dolci = quanti dessert ha l'evento (lo mette il costo catering); senza o.dolci (preventivo) resta la regola vecchia S01.
+const miniQty = (N, o) => o.pezzi || (o.dolci >= 2 ? Math.ceil((N * 13) / 20) : o.dolci === 1 ? N : finger(N))
 const g = (x) => String(Number(Number(x).toPrecision(6)))   // come {:g} di Python
 // arrotondamento come Python: si guardano le cifre ESATTE del numero; solo un vero «…5000» va al pari (382,5 → 382)
 const fix = (x, d) => { x = Number(x); const neg = x < 0, e = Math.abs(x).toFixed(Math.min(100, d + 60))
@@ -123,8 +126,8 @@ const C = {
   potatoes: (N) => [`${50 * N} g crude`, [['potatoes', 50 * N], ['evo', 50 * N * 320 / 8000]], ['Q07']],
   penne_arrabbiata: (N) => [`${40 * N} g penne`, [['penne', 40 * N], ['arrabbiata', 50 * N]], ['Q10']],
   penne_cacio_pepe: (N) => [`${N} persone`, [['cacio_pp', N]], ['Q09']],
-  mini_pannacotta: (N, o) => { const m = o.pezzi || finger(N); return [`${m} mini`, [['pannacotta_lot', m / 2 / 10], o.cioccolato ? ['nutella', 5 * m] : ['coulis', 20 * m]], ['S08/Q21 (PK85 nel buffer)']] },
-  mini_tiramisu: (N, o) => { const m = o.pezzi || finger(N); return [`${m} mini`, [['mascarpone', 50 * m / 3], ['lady_finger', ceil(m * 0.5)]], ['S09/Q22']] },
+  mini_pannacotta: (N, o) => { const m = miniQty(N, o); return [`${m} mini`, [['pannacotta_lot', m / 2 / 10], o.cioccolato ? ['nutella', 5 * m] : ['coulis', 20 * m]], ['S08/Q21 (PK85 nel buffer)']] },
+  mini_tiramisu: (N, o) => { const m = miniQty(N, o); return [`${m} mini`, [['mascarpone', 50 * m / 3], ['lady_finger', ceil(m * 0.5)]], ['S09/Q22']] },
   cake: (N, o) => { const q = 'qty' in o ? o.qty : 1; return [`${g(q)} ${q === 1 ? 'torta' : 'torte'}`, [['cake', q]], []] },
   special_meal: (N, o) => { const q = 'qty' in o ? o.qty : 1; return [`${g(q)} ${q === 1 ? 'pasto speciale' : 'pasti speciali'}`, [['special_meal', q]], []] },
   mint_bavarese: (N, o) => { const t = o.torte || ceil(N / 12); return [`${t} torte`, [['mint_bavarese', t]], ['Q24']] },
@@ -294,7 +297,7 @@ export const PROFILES = [
   Pr('toscany|tuscany road', 'ASK', [], '«Toscany road trip» family style', 'Composizione non scritta nel BEO'),
   Pr('cannoli', 'ASK', [], 'Cannoli', 'Nessun profilo: acquistati o fatti in casa?'),
 ]
-const NOT_FOOD = /^(water|beverage|open tab)|iced tea|alcol|bottle of|beers?:|cocktail|dring/
+const NOT_FOOD = /^(water\b|beverage|open tab)|iced tea|alcol|bottle of|beers?:|cocktail|dring/
 const TEMPLATE = /\bpick \d|to be chos|to be choose|as choose|choose from below/
 const HEADER = /:\s*$/
 const PACKAGE = /menu|regular|dinner|lunch|rehearsal|rehersal|option|full|wedding|fingher|finger|standard/
@@ -340,6 +343,41 @@ export function draftFromLines(sels, guestCount) {
   const billed = pkg && pkg.qty > 1 ? parseInt(pkg.qty, 10) : null
   if (!lines.length || lines.every((l) => TEMPLATE.test(l.toLowerCase()))) { template = true }
   return { guests: billed || guestCount || null, guests_field: guestCount ?? null, billed, menu: template ? [] : lines, template, all_lines: lines }
+}
+
+
+/* Menu con righe «Pick n» (Max 16/12/2026): la riga Pick non azzera più il menu. I piatti sotto una riga Pick restano; se sono più del numero Pick
+   NON si sa quali ha scelto il cliente: restano nella lista ma con «persone da inserire» (over). Se sono pari o meno del numero, si contano subito.
+   Il gruppo finisce alla prossima riga Pick o quando arriva un piatto di un'altra categoria (antipasti, primi, secondi, contorni, dolci).
+   Solo per il costo catering: draftFromLines() (preventivo) resta com'è. */
+const PICK_CATS = [[/appetizer|antipast|starter/, ['Antipasti', 'Finger']], [/pasta|primi/, ['Primi']], [/main|entree|secondi/, ['Secondi']], [/side/, ['Contorni', 'Insalate']], [/dessert/, ['Frutta & dolci']]]
+export function draftFromLinesPick(sels, guestCount) {
+  const pkg = sels.find((s) => s.qty && PACKAGE.test(String(s.name || '').toLowerCase()) && (s.price || /^(regular|standard|menu|dinner|lunch)/i.test(String(s.name || '').trim()))) || null
+  const lines = [], groups = [], headers = []; let cur = null
+  for (const s of sels) {
+    const name = String(s.name || '').trim(), low = name.toLowerCase()
+    if (!name || HEADER.test(name) || (name.length < 90 && NOT_FOOD.test(low))) continue
+    const pk = /\bpick (\d+)/.exec(low)
+    if (pk || /choose from below|as choose/.test(low)) {
+      const cats = (PICK_CATS.find(([re]) => re.test(low)) || [])[1] || null
+      cur = { n: pk ? parseInt(pk[1], 10) : null, cats, header: name, members: [] }; groups.push(cur); headers.push(name); continue
+    }
+    if (/to be choose\b/.test(low) && s !== pkg && s.qty) { cur = null; continue }
+    if (!s.qty && /^(light )?rehe?a?rs/.test(low)) continue
+    if (s === pkg && name.length < 90 && !/fingh?er|d'ovres/.test(low)) continue
+    if (/full menu for bride/.test(low)) continue
+    if (cur && cur.cats) {   // fine gruppo se il piatto è riconosciuto e di un'altra categoria
+      const it = (matchLine(name).parts[0] || {}).items || []
+      const cat = it.length && META[it[0][0]] ? META[it[0][0]][1] : null
+      if (cat && !cur.cats.includes(cat)) cur = null
+    }
+    lines.push(name); if (cur) cur.members.push(name)
+  }
+  const pick = {}
+  for (const g of groups) { const over = g.n == null || g.members.length > g.n; for (const m of g.members) pick[m] = { n: g.n, listed: g.members.length, over, header: g.header } }
+  const billed = pkg && pkg.qty > 1 ? parseInt(pkg.qty, 10) : null
+  const template = !lines.length || lines.every((l) => TEMPLATE.test(l.toLowerCase()))
+  return { guests: billed || guestCount || null, guests_field: guestCount ?? null, billed, menu: template ? [] : lines, template, all_lines: lines, pick, pick_headers: headers }
 }
 
 // righe riconosciute → voci del preventivo (RECOGNIZED e NO_PROFILE con parti costate)

@@ -9,13 +9,13 @@ const day = (d: Date) => d.toLocaleDateString('en-CA', { timeZone: 'America/Chic
 const addDays = (s: string, n: number) => { const d = new Date(s + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10) }
 const norm = (s: unknown) => String(s || '').toLowerCase().replace(/\s+/g, ' ').trim()
 
-/** Eventi: ultimi 60 giorni e prossimi 30, più TUTTI quelli che hanno collegamenti salvati (Mason resta visibile). */
+/** Eventi: TUTTI (anche passati; Max 15/12/2026: «i catering devono essere mostrati tutti»). Prima: ultimi 60 giorni e prossimi 30 più quelli con collegamenti salvati. */
 async function list(svc: any) {
   const t = day(new Date())
   const linked = must(await svc.from('catering_dish_links').select('event_id')) as any[]
   const counts: Record<string, number> = {}; linked.forEach(l => { counts[l.event_id] = (counts[l.event_id] || 0) + 1 })
   const cols = 'id,name,event_date,event_time,guest_count,status,tripleseat_id'
-  const a = must(await svc.from('events').select(cols).gte('event_date', addDays(t, -60)).lte('event_date', addDays(t, 30)).order('event_date', { ascending: false }).limit(400)) as any[]
+  const a = must(await svc.from('events').select(cols).order('event_date', { ascending: false }).limit(1000)) as any[]
   const have = new Set(a.map(e => e.id)); const extra = Object.keys(counts).filter(id => !have.has(id))
   const b = extra.length ? must(await svc.from('events').select(cols).in('id', extra)) as any[] : []
   const ev = [...a, ...b].sort((x, y) => String(y.event_date).localeCompare(String(x.event_date)))
