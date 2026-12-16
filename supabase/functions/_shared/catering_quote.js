@@ -15,7 +15,7 @@ export const P = {
   ricotta: ['Ricotta 32 oz', 'g', 5.24 / 907.18, 'Walmart', '26/08 $5.24', 'VERIFIED'],
   parm_grated: ['Parmesan grated', 'g', 88.78 / 9071.85, "Hardie's", '16/09 4x5lb $88.78', 'VERIFIED'],
   reggiano: ['Parmigiano Reggiano 24m', 'g', 13.50 / LB, "Hardie's", '28/08 $13.50/lb', 'VERIFIED'],
-  potato_flakes: ['Fiocchi di patate', 'g', null, '?', 'mai fatturati', 'UNKNOWN'],
+  potato_flakes: ['Fiocchi di patate (Great Value Instant Mashed Potatoes 26,7 oz)', 'g', 3.72 / (26.7 * 28.3495), 'Walmart', 'fatt. Walmart 08/12 $3,72 a scatola da 26,7 oz', 'VERIFIED'],
   grape_green: ['Uva verde (white seedless)', 'g', 4.49 / 907.18, "Hardie's", '23/09 2lb $4.49', 'VERIFIED'],
   skewer: ['Stecchino', 'pz', 0.04, 'Walmart', 'chef $4/100', 'CHEF STANDARD'],
   meatball_mix: ['Impasto Meatballs (lotto 9.012 g)', 'g', 59.5098 / 9012, 'mix', 'lotto prezzi 27/08', 'VERIFIED'],
@@ -72,7 +72,7 @@ export const P = {
   parma: ['Prosciutto di Parma', 'g', 12.80 / LB, 'Global Gourmet?', 'chef $12.80/lb', 'PROVISIONAL'],
   // Fruit Tray = ricetta Brigade dello Chef (29/10), 1 vassoio; riferimento = vassoio standard dei consuntivi (stessi frutti)
   fruit_tray_lot: ['Fruit Tray, 1 vassoio (ricetta Brigade)', 'pz', 0.5 * 14.02 + 7.83 / 3 + 2.19 + 2 * 9.68 / 3 + 2 * 8.18 / 3 + 3.95, 'mix', 'vassoio standard dei consuntivi (26/08)', 'VERIFIED'],
-  lasagna_pan: ['Lasagna, teglia (ricetta Brigade Lasagna Pan)', 'pz', null, 'mix', 'ricetta Brigade Lasagna Pan', 'UNKNOWN'],   // Chef 29/10
+  lasagna_pan: ['Lasagna, teglia (ricetta Brigade Lasagna Pan)', 'pz', 14.6752, 'mix', 'ricetta Brigade Lasagna Pan 16/12: $14,675 a teglia (solo i chiodi di garofano senza prezzo: spezie ignorate, regola Max 05/11)', 'PROVISIONAL'],   // Chef 29/10
   piccata_sauce10: ['Salsa piccata per 10 persone', 'lotto', (300 * 48.82 / 9500 + 100 * 85.99 / 16329.3 + 10 * 3.55 / 360), 'mix', 'Zellers (vino/capperi nel buffer)', 'VERIFIED'],
 }
 // pizza sauce R31: 3 kg pelati + 50 g olio + 3 g rosmarino + 15 g basilico (calcolata con i prezzi in uso)
@@ -259,7 +259,7 @@ export const PROFILES = [
   Pr('bruschetta', 'RECOGNIZED', [['bruschetta', {}]], 'Bruschetta', null, 'Q15'),
   Pr('caprese.*skewer', 'RECOGNIZED', [['caprese_skewer', {}]], 'Caprese skewer', null, 'Q03'),
   Pr('caprese', 'RECOGNIZED', [['caprese', {}]], 'Caprese', null, 'Q02'),
-  Pr('cantal|melon(?!.*water)', 'RECOGNIZED', [['melon_parma', {}]], 'Cantaloupe/Parma', null, 'Q26'),
+  Pr('cantal|(?<!water)melon', 'RECOGNIZED', [['melon_parma', {}]], 'Cantaloupe/Parma', null, 'Q26'),
   Pr('watermelon', 'RECOGNIZED', [['watermelon_tomato', {}]], 'Watermelon & tomato', null, 'Q17'),
   Pr('taralli', 'RECOGNIZED', [['taralli_salame', {}]], 'Taralli & salame', null, 'Q01'),
   Pr('cheese (balls|and grape)|grape', 'RECOGNIZED', [['ricotta_grape_balls', {}]], 'Cheese & grape balls', null, 'Q16'),
@@ -301,7 +301,7 @@ export const PROFILES = [
   Pr('toscany|tuscany road', 'ASK', [], '«Toscany road trip» family style', 'Composizione non scritta nel BEO'),
   Pr('cannoli', 'ASK', [], 'Cannoli', 'Nessun profilo: acquistati o fatti in casa?'),
 ]
-const NOT_FOOD = /^(water\b|beverage|open tab|basic$)|iced tea|alcol|bottle of|^bottle\b|limoncello|beers?:|cocktail|dring/
+const NOT_FOOD = /^(water\b|beverage|open tab|basic$|proposal\b)|iced tea|alcol|bottle of|^bottle\b|limoncello|beers?:|cocktail|dring/
 const TEMPLATE = /\bpick \d|to be chos|to be choose|as choose|choose from below/
 const HEADER = /:\s*$/
 const PACKAGE = /menu|regular|dinner|lunch|rehearsal|rehersal|option|full|wedding|fingher|finger|standard/
