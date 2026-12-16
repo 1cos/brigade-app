@@ -265,7 +265,7 @@ function dishHtml(e, ev, d, i, dd) {
   let ctl;
   if (d.rule) {
     ctl = `<label class="row" style="gap:6px">persone <input type="number" min="0" max="${NMAX}" step="1" data-fid="n-${key}" data-act="dishN" data-ev="${e.id}" data-i="${esc(dk(d, i))}" value="${dd.N}" aria-label="Persone per ${esc(d.label)}"></label>
-           <span class="note">${esc(dd.qlabel)}</span>`;
+           <span class="note">${esc(dd.qlabel)}${es.guests > 0 && dd.N > 0 && dd.N !== es.guests ? ' · ' + Math.round(100 * dd.N / es.guests) + '% degli ospiti' : ''}</span>`;
   } else {
     ctl = (d.recids || []).filter(rid => RECBY[rid]).map(rid => `<label class="row" style="gap:6px">${esc(RECBY[rid].t)} <input type="number" min="0" step="1" data-fid="m-${key}-${rid}" data-act="man" data-ev="${e.id}" data-i="${esc(dk(d, i))}" data-r="${rid}" value="${es.dishes[dk(d, i)] && es.dishes[dk(d, i)].man[rid] || ''}" placeholder="porzioni"></label>`).join(' ');
   }

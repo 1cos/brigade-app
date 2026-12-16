@@ -72,7 +72,7 @@ function asof(lines, name, date) {
 }
 const num = v => (v == null || v === '' ? null : Number(v))
 /** pids usati da un evento → { pid: { pb, br, use } }. book = priceBook(). */
-export function buildCheck(eventDate, pids, lines, book) {
+export function buildCheck(eventDate, pids, lines, book, ingBy = {}) {
   const out = {}
   for (const pid of [...pids].sort()) {
     const pb = book[pid]
@@ -83,6 +83,7 @@ export function buildCheck(eventDate, pids, lines, book) {
         const br = { n: nm, date: x.invoice_date, v: x.vendor, pack: x.pack_description, inv: x.invoice_number, p: null, up: num(x.unit_price) }
         if (kind === 'g' && num(x.cost_per_100g)) br.p = num(x.cost_per_100g) / 100
         else if (kind === 'each' && DIV[pid] && num(x.unit_price)) br.p = num(x.unit_price) / DIV[pid]
+        if (br.p == null && kind === 'lb' && pb.p == null && ingBy[nm] != null) { br.p = ingBy[nm] * 453.592; br.pack = `${x.pack_description} · fattura senza peso: prezzo Brigade ${nm} (stima chef dal prezzo pubblicato Walmart)` }
         rec.br = br
         if (br.p != null) {
           const same = pb.p != null && Math.abs(br.p - pb.p) / pb.p < 0.005
@@ -245,8 +246,9 @@ export function assembleData({ events, versions, recipes, curated = [], invoiceL
   const book = priceBook(), tables = {}
   for (const e of out) for (const d of e.dishes) if (d.rule) { const k = d.rkey || rkeyOf(d.rule, d.opts); d.rkey = k
     if (!tables[k]) { const i = k.indexOf('|'); tables[k] = ruleTable(k.slice(0, i), k.slice(i + 1) ? JSON.parse(k.slice(i + 1)) : {}) } }
+  const ingBy = {}; for (const r of ingredientRows) if (r.name && r.cost_per_base != null && Number(r.cost_per_base) > 0) ingBy[r.name] = Number(r.cost_per_base)
   const check = {}
-  for (const e of out) { const keys = [...new Set(e.dishes.filter(d => d.rule).map(d => d.rkey))]; check[e.id] = buildCheck(e.date, usedPids(tables, keys), invoiceLines, book) }
+  for (const e of out) { const keys = [...new Set(e.dishes.filter(d => d.rule).map(d => d.rkey))]; check[e.id] = buildCheck(e.date, usedPids(tables, keys), invoiceLines, book, ingBy) }
   const ing = ingredientRows.map(ingredientEntry).filter(Boolean)
   const costed = new Map(recipeRows.map(r => [r.id, recipeEntry({ id: r.id, title: r.title, menu_group: r.menu_group, category: r.category, base_servings: r.base_servings }, r.j)]))
   const rec = recipes.map(r => costed.get(r.id) || { id: r.id, t: r.title, g: r.menu_group || r.category || '', lazy: true })

@@ -57,7 +57,8 @@ export const P = {
   potatoes: ['Patate Yukon', 'g', 40.90 / 22679.6, "Hardie's", '29/07 50lb $40.90', 'VERIFIED'],
   penne: ['Penne', 'g', 25.88 / 9071.85, 'Ben E. Keith', '20lb $25.88', 'VERIFIED'],
   arrabbiata: ['Arrabbiata (lotto 3.150 g)', 'g', 8.3847 / 3150, 'mix', 'lotto TEVA, pelati GG', 'VERIFIED'],
-  cacio_pp: ['Penne cacio e pepe catering, a persona', 'pers', 11.2076 / 30, 'mix', 'Riley (ricetta 100 porz.)', 'VERIFIED'],
+  cacio_pp: ['Penne cacio e pepe catering, a persona', 'pers', 10.7747 / 10, 'mix', 'ricetta Brigade «PENNE CACIO E PEPE Catering» (10 porz. $10,77, 16/12)', 'VERIFIED'],
+  cheesecake_berry: ['Italian cheesecake ai frutti di bosco, a porzione', 'pers', 1.2450, 'mix', 'ricetta Brigade «Cheesecake Berry – impiatto» ($1,245 a porzione, 16/12)', 'VERIFIED'],
   pannacotta_lot: ['Panna cotta lotto 10 porz. ristorante', 'lotto', 6.4925, 'mix', 'panna 9x1/2gal, zucchero, gelatina', 'VERIFIED'],
   coulis: ['Berry coulis', 'g', 23.0786 / 3475, 'mix', 'BEK Berry Blend + zucchero', 'VERIFIED'],
   nutella: ['Nutella BEK', 'g', 62.41 / 5987.4, 'Ben E. Keith', 'conf. ordine 18/07', 'VERIFIED'],
@@ -103,8 +104,8 @@ const C = {
     const w = n <= 104 ? [] : ['CONF: oltre 104 pezzi il numero di cocomeri è da confermare (1 cocomero > 200 cubi)']
     return [`${n} pezzi (` + (m === 0.5 ? '1/2' : g(m)) + ' cocomero)', [['watermelon', m], ['cherry_tomato', 7.5 * n], ['skewer', n]], ['Q17', ...w]] },
   caprese_skewer: (N, o) => { const n = o.pezzi || finger(N); return [`${n} spiedini`, [['cherry_tomato', 15 * n], ['mozz_pearl', 2 * n], ['skewer', n]], ['Q03']] },
-  caprese: (N, o) => { const n = o.fette || finger(N); return [`${n} fette pomodoro + ${n} fette mozzarella`, [['beefsteak', n * 48.333 / 333.3], ['mozz_slice', 23.333 * n], ['basil', 2 * n / 5], ['basil_oil', 10 * n / 5]], ['Q02 (1+1 fetta, +30%)']] },
-  bruschetta: (N, o) => { const n = o.fette || finger(N); return [`${n} fette (${f2(n / 25)} filoni)`, [['bru_topping', 30 * n], ['french_bread', n / 25]], ['Q15']] },
+  caprese: (N, o) => { const n = o.fette || finger(N); return [`${n} fette pomodoro + ${n} mezze fette mozzarella`, [['beefsteak', n * 48.333 / 333.3], ['mozz_slice', 23.333 * n / 2], ['basil', 2 * n / 5], ['basil_oil', 10 * n / 5]], ['Q02 (pomodoro intero + mezza fetta di mozzarella, +30%; Max 16/12)']] },
+  bruschetta: (N, o) => { const n = o.fette || finger(N); return [`${n} mezze fette (${f2(n / 50)} filoni)`, [['bru_topping', 15 * n], ['french_bread', n / 50]], ['Q15 (mezze fette: 50 per filone, 15 g di pomodoro; Max 16/12)']] },
   // Chef 29/10: 1 vassoio fino a 40 persone, 2 da 41 a 80 → 1 ogni 40; sopra 80 stessa regola, da confermare
   fruit_tray: (N, o) => { const w = []; const t = 'vassoi' in o ? o.vassoi : ceil(N / 40)
     if (!('vassoi' in o) && N > 80) w.push(`CONF: fruit tray sopra 80 persone (${N}): calcolati ${t} vassoi, 1 ogni 40 — da confermare`)
@@ -125,7 +126,8 @@ const C = {
   asparagus: (N) => [`${30 * N} g`, [['asparagus', 30 * N]], ['Q08']],
   potatoes: (N) => [`${50 * N} g crude`, [['potatoes', 50 * N], ['evo', 50 * N * 320 / 8000]], ['Q07']],
   penne_arrabbiata: (N) => [`${40 * N} g penne`, [['penne', 40 * N], ['arrabbiata', 50 * N]], ['Q10']],
-  penne_cacio_pepe: (N) => [`${N} persone`, [['cacio_pp', N]], ['Q09']],
+  penne_cacio_pepe: (N) => [`${N} persone`, [['cacio_pp', N]], ['Q09 (ricetta Catering)']],
+  cheesecake_berry: (N, o) => { const m = o.pezzi || N; return [`${m} porzioni`, [['cheesecake_berry', m]], ['ricetta Cheesecake Berry']] },
   mini_pannacotta: (N, o) => { const m = miniQty(N, o); return [`${m} mini`, [['pannacotta_lot', m / 2 / 10], o.cioccolato ? ['nutella', 5 * m] : ['coulis', 20 * m]], ['S08/Q21 (PK85 nel buffer)']] },
   mini_tiramisu: (N, o) => { const m = miniQty(N, o); return [`${m} mini`, [['mascarpone', 50 * m / 3], ['lady_finger', ceil(m * 0.5)]], ['S09/Q22']] },
   cake: (N, o) => { const q = 'qty' in o ? o.qty : 1; return [`${g(q)} ${q === 1 ? 'torta' : 'torte'}`, [['cake', q]], []] },
@@ -153,6 +155,7 @@ export const META = {
   risotto: ['Risotto nella forma', 'Primi', null, []],
   penne_arrabbiata: ['Penne arrabbiata', 'Primi', null, []],
   penne_cacio_pepe: ['Penne cacio e pepe', 'Primi', null, []],
+  cheesecake_berry: ['Italian cheesecake ai frutti di bosco', 'Frutta & dolci', ['pezzi', 'Porzioni'], []],
   lasagna: ['Lasagna (teglia da 18)', 'Primi', ['teglie', 'Teglie'], []],
   caesar: ['Caesar salad', 'Insalate', null, []],
   house_salad_caesar: ['House salad', 'Insalate', null, []],
@@ -288,6 +291,7 @@ export const PROFILES = [
   Pr('salmon', 'NO_PROFILE', [], 'Salmone al forno', 'Nessun profilo catering (Q23 vale solo per salmon cake)'),
   Pr('calamari', 'NO_PROFILE', [], 'Calamari fritti', 'Nessun profilo catering'),
   Pr('scaloppin', 'NO_PROFILE', [], 'Scaloppina ai funghi', 'Nessun profilo catering'),
+  Pr('italian cheesecake|cheesecake.*berr|berr.*cheesecake', 'RECOGNIZED', [['cheesecake_berry', {}]], 'Italian cheesecake ai frutti di bosco', null, 'ricetta Cheesecake Berry'),
   Pr('cheesecake', 'NO_PROFILE', [], 'Italian cheesecake', 'Nessun profilo catering'),
   Pr('veg|brussel', 'NO_PROFILE', [], 'Verdure al forno', 'Nessun profilo catering'),
   Pr('nina|eggplant', 'NO_PROFILE', [], 'Penne Nina (melanzane)', 'Nessun profilo catering'),
@@ -297,7 +301,7 @@ export const PROFILES = [
   Pr('toscany|tuscany road', 'ASK', [], '«Toscany road trip» family style', 'Composizione non scritta nel BEO'),
   Pr('cannoli', 'ASK', [], 'Cannoli', 'Nessun profilo: acquistati o fatti in casa?'),
 ]
-const NOT_FOOD = /^(water\b|beverage|open tab)|iced tea|alcol|bottle of|beers?:|cocktail|dring/
+const NOT_FOOD = /^(water\b|beverage|open tab|basic$)|iced tea|alcol|bottle of|^bottle\b|limoncello|beers?:|cocktail|dring/
 const TEMPLATE = /\bpick \d|to be chos|to be choose|as choose|choose from below/
 const HEADER = /:\s*$/
 const PACKAGE = /menu|regular|dinner|lunch|rehearsal|rehersal|option|full|wedding|fingher|finger|standard/
