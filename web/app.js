@@ -446,11 +446,11 @@ SCREENS.cpast = { title: () => 'Eventi catering', c: '--cat', render() {
   if (!isChef()) return `<div class="page">${backBtn()}${top}<p class="note">Solo per lo Chef.</p></div>`;
   const d = need('catering_plan', {}, 5 * 60000);
   if (!d) return `<div class="page">${backBtn()}${top}${waiting('catering_plan')}</div>`;
-  const row = e => `<button class="row" data-a="openPlan" data-id="${e.id}"><span class="dotc"></span><span class="main"><div class="name">${esc(e.name)}</div><div class="meta">${shortDay(e.date)}${e.guests ? ' · ' + t('guests', { n: e.guests }) : ''}${e.past ? ' · passato' : ''}${e.links ? ' · ' + e.links + ' piatti collegati' : ' · nessun piatto collegato'}</div></span><span class="chev">›</span></button>`;
+  const row = e => `<button class="row" data-a="openPlan" data-id="${e.id}"><span class="dotc"></span><span class="main"><div class="name">${esc(e.name)}</div><div class="meta">${shortDay(e.date)}${e.guests ? ' · ' + t('guests', { n: e.guests }) : ''}${e.past ? ' · passato' : ''}${e.menu ? ' · menu: ' + e.menu + ' piatti' : ' · nessun menu in Tripleseat'}${e.links ? ' · ' + e.links + ' collegati' : ''}</div></span><span class="chev">›</span></button>`;
   const up = d.events.filter(e => !e.past).reverse(), past = d.events.filter(e => e.past);
   return `<div class="page" style="--c:var(--cat)">${backBtn()}${top}
     <section><h2>Prossimi</h2><div class="list">${up.map(row).join('') || '<div class="row"><span class="main"><div class="meta">Nessun evento</div></span></div>'}</div></section>
-    <section><h2>Passati (ultimi 60 giorni + quelli con piatti collegati)</h2><div class="list">${past.map(row).join('') || '<div class="row"><span class="main"><div class="meta">Nessun evento</div></span></div>'}</div></section>
+    <section><h2>Passati</h2><div class="list">${past.map(row).join('') || '<div class="row"><span class="main"><div class="meta">Nessun evento</div></span></div>'}</div></section>
     <p class="note" style="font-size:14px">Sola lettura. Production, Shopping e Cost vengono dai collegamenti piatto → ricetta salvati in Brigade e dal motore costi FC05.</p>
   </div>`;
 } };

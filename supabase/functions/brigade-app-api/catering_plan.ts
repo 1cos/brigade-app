@@ -18,8 +18,9 @@ async function list(svc: any) {
   const a = must(await svc.from('events').select(cols).order('event_date', { ascending: false }).limit(1000)) as any[]
   const have = new Set(a.map(e => e.id)); const extra = Object.keys(counts).filter(id => !have.has(id))
   const b = extra.length ? must(await svc.from('events').select(cols).in('id', extra)) as any[] : []
+  const mc = await svc.rpc('catering_menu_counts'); const menu: Record<string, number> = {}; for (const r of (mc.data || [])) menu[r.event_id] = r.righe   // compito 076: righe di menu Tripleseat per evento
   const ev = [...a, ...b].sort((x, y) => String(y.event_date).localeCompare(String(x.event_date)))
-  return { ok: true, today: t, events: ev.map(e => ({ id: e.id, name: e.name, date: e.event_date, time: e.event_time, guests: e.guest_count, status: e.status, links: counts[e.id] || 0, past: String(e.event_date) < t })) }
+  return { ok: true, today: t, events: ev.map(e => ({ id: e.id, name: e.name, date: e.event_date, time: e.event_time, guests: e.guest_count, status: e.status, links: counts[e.id] || 0, menu: menu[e.id] || 0, past: String(e.event_date) < t })) }
 }
 
 async function plan(id: string, svc: any) {

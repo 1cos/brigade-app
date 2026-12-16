@@ -20,7 +20,7 @@ import * as CC from './catering_cost.ts'
 import * as NV from './novita.ts'                              // «Novità da Tripleseat» (16/12/2026, solo Chef)                   // B-99c «Food cost catering» (solo Chef)
 import { resumi } from '../_shared/tec_resumo.js'
 
-const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1+b193+s2guard+nov1+dm1'
+const BUILD = 'api-r1.18+b91+b99c+b25cat4+qm1+b193+s2guard+nov1+dm1+mc1'
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const PEPPER = Deno.env.get('BRIGADE_RATE_PEPPER') ?? ''
