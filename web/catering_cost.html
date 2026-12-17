@@ -473,6 +473,7 @@ function render() {
      <button class="chip ${S.mode === 'br' ? 'on' : ''}" data-act="mode" data-m="br">Fatture Brigade alla data dell'evento (se più recenti del listino)</button>
      <button class="chip ${S.mode === 'pb' ? 'on' : ''}" data-act="mode" data-m="pb">Solo listino dei consuntivi chiusi</button>
      <label class="row" style="gap:6px"><input type="checkbox" id="bufchk" data-act="buf" ${S.buffer ? 'checked' : ''}> buffer 10%</label></div></div>
+   ${nqPanel()}
    ${summary()}
    ${D.events.filter(e => visible(e) && S.ui['open-' + e.id]).map(eventHtml).join('')}
    ${notes()}`;
@@ -483,6 +484,47 @@ function render() {
     else if (pos) el.setSelectionRange(pos[0], pos[1]);
   } catch (e) {} } }
 }
+
+// ---------------------------------------------------------------- preventivo senza evento (Max 17/12): una cosa sola, dentro il Food cost
+function nqPanel() {
+  const q = S.ui.nq;
+  if (!q || !q.open) return `<div class="panel"><button class="pri" data-nq="open" style="width:100%">+ Nuovo preventivo (senza evento Tripleseat)</button></div>`;
+  const cats = []; (D.catalog || []).forEach(c => { if (!cats.includes(c.cat)) cats.push(c.cat); });
+  const today = new Date().toISOString().slice(0, 10);
+  const dishes = cats.map(cat => `<div class="row" style="flex-direction:column;align-items:stretch;gap:6px"><h3>${esc(cat)}</h3>${(D.catalog || []).filter(c => c.cat === cat).map(c => `
+     <label class="row" style="gap:8px;align-items:center;flex-wrap:wrap"><input type="checkbox" data-nqrule="${esc(c.key)}"> <span>${esc(c.label)}</span>
+      ${c.ov ? `<input type="number" min="1" inputmode="numeric" placeholder="${esc(c.ov.label)} (se diverso)" data-nqov="${esc(c.key)}" style="width:150px">` : ''}
+      ${c.toggles.map(t => `<label class="note"><input type="checkbox" data-nqtg="${esc(c.key)}|${esc(t.field)}"> ${esc(t.label)}</label>`).join('')}</label>`).join('')}</div>`).join('');
+  return `<div class="panel"><div class="row"><h3>Nuovo preventivo (senza evento Tripleseat)</h3><button class="chip" data-nq="close">chiudi</button></div>
+   <p class="note">Scrivi nome, data e ospiti e spunta i piatti: quantità, prezzi (ultima fattura), spesa per fornitore, versioni e avvisi sono gli stessi di ogni evento qui sotto. Un solo dolce = 1 a persona, due o più = 65% ciascuno; il numero scritto a mano vince.</p>
+   <div class="row" style="flex-wrap:wrap;gap:8px"><input id="nqName" placeholder="Nome (es. Cena Rossi)" maxlength="80" style="flex:2;min-width:180px"><input id="nqDate" type="date" value="${today}"><input id="nqGuests" type="number" min="1" max="${NMAX}" inputmode="numeric" placeholder="Ospiti" style="width:90px"><input id="nqPrice" type="number" min="0" step="0.01" inputmode="decimal" placeholder="$ a persona (facoltativo)" style="width:170px"></div>
+   ${dishes}
+   <div class="row"><button class="pri" data-nq="go" ${q.busy ? 'disabled' : ''}>${q.busy ? 'Creo…' : 'Crea preventivo'}</button> <span class="note" id="nqMsg">${esc(q.msg || '')}</span></div></div>`;
+}
+document.addEventListener('click', ev => {
+  const t = ev.target.closest('[data-nq]'); if (!t) return;
+  const a = t.dataset.nq; S.ui.nq = S.ui.nq || {};
+  if (a === 'open') { S.ui.nq.open = true; render(); return; }
+  if (a === 'close') { S.ui.nq.open = false; render(); return; }
+  if (a !== 'go' || S.ui.nq.busy) return;
+  const val = id => (document.getElementById(id) || {}).value || '';
+  const dishes = [...document.querySelectorAll('[data-nqrule]:checked')].map(c => {
+    const rule = c.dataset.nqrule, opts = {}, ov = document.querySelector('[data-nqov="' + rule + '"]');
+    const meta = (D.catalog || []).find(x => x.key === rule);
+    if (ov && ov.value && meta && meta.ov) opts[meta.ov.field] = +ov.value;
+    document.querySelectorAll('[data-nqtg^="' + rule + '|"]:checked').forEach(x => { opts[x.dataset.nqtg.split('|')[1]] = true; });
+    return { rule, opts };
+  });
+  const msg = m => { S.ui.nq.msg = m; const el = document.getElementById('nqMsg'); if (el) el.textContent = m; };
+  if (!val('nqName').trim()) return msg('Scrivi un nome.');
+  if (!(+val('nqGuests') > 0)) return msg('Scrivi il numero di ospiti.');
+  if (!dishes.length) return msg('Spunta almeno un piatto.');
+  const body = { name: val('nqName'), date: val('nqDate'), guests: +val('nqGuests'), price: val('nqPrice') ? +val('nqPrice') : 0, dishes };   // letto PRIMA di ridisegnare
+  S.ui.nq.busy = true; render();
+  API.call('cc_new', body)
+    .then(r => { try { sessionStorage.setItem('cc-open-new', r.key); } catch (e) {} location.reload(); })
+    .catch(e => { S.ui.nq.busy = false; S.ui.nq.msg = 'Non è andata (' + (e && (e.code || e.message) || 'offline') + '): riprova.'; render(); });
+});
 function notes() {
   return `<div class="panel"><h3>Da sapere</h3><ul class="note" style="padding-left:18px;margin:8px 0 0;display:flex;flex-direction:column;gap:5px">
    <li><b>Da dove viene ogni cosa.</b> Eventi, ospiti e menu sono letti da Brigade (sincronizzati da Tripleseat) ogni volta che apri la pagina; sotto il nome di ogni evento c'è scritto da dove vengono e quando è stato aggiornato. Janay e Freedom di settembre non sono in Brigade: restano come li avevi preparati.</li>
@@ -570,6 +612,7 @@ document.addEventListener('input', ev => {
 });
 // ripristina il menu copiato per Freedom 09/30 se l'avevi scelto
 D.events.forEach(e => { const es = S.ev[e.id]; if (es && es.clone && !e.dishes.length) e.dishes = JSON.parse(JSON.stringify(evById('freedom29').dishes)); });
+try { const k = sessionStorage.getItem('cc-open-new'); if (k) { sessionStorage.removeItem('cc-open-new'); S.ui['open-' + k] = true; S.ui.filter = 'tutti'; } } catch (e) {}
 render();
 }
 boot();
