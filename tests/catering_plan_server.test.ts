@@ -11,7 +11,7 @@ const svc: any = {
     if (t === 'events') return q([EV])
     if (t === 'event_document_versions') return q([{ ts_document_id: 1, version_no: 2, lines: [{ name: 'Penne Marinara', section: 'Food' }, { name: 'Beef Lasagna', section: 'Food' }, { name: 'Tiramisu', section: 'Dessert' }, { name: 'Coke', section: 'Beverages' }] }])
     throw new Error('tabella inattesa ' + t) },
-  rpc(fn: string, a: any) { calls.push('rpc:' + fn); if (fn === 'catering_event_plan') return Promise.resolve({ data: { components: [], shopping: { known: [], unknown: [], no_batches: [] }, cost: null, not_costed: [] }, error: null }); if (fn === 'costo_evento') return Promise.resolve({ data: F.costo, error: null }); throw new Error('rpc inattesa ' + fn) },
+  rpc(fn: string, a: any) { calls.push('rpc:' + fn); if (fn === 'catering_event_plan') return Promise.resolve({ data: { components: [], shopping: { known: [], unknown: [], no_batches: [] }, cost: null, not_costed: [] }, error: null }); if (fn === 'catering_menu_counts') return Promise.resolve({ data: [], error: null }); if (fn === 'costo_evento') return Promise.resolve({ data: F.costo, error: null }); throw new Error('rpc inattesa ' + fn) },
 }
 let pass = 0, fail = 0; const ok = (c: boolean, m: string) => { console.log((c ? 'PASS ' : 'FAIL ') + m); c ? pass++ : fail++ }
 const chef = { id: 1, name: 'Max', role: 'chef' }, staff = { id: 38, name: 'Pablo', role: 'staff' }
@@ -27,5 +27,5 @@ ok(P.costo.effettivo.disponibile === false, 'effettivo: non disponibile senza da
 ok(P.costo.previsto.spesa.known.filter((x: any) => x.name === 'Penne').length === 1, 'spesa: Penne in una riga (stesse righe del costo)')
 ok(P.menu_not_linked.length === 3 && !P.menu_not_linked.includes('Coke'), 'menu Tripleseat: righe di cucina elencate, bevande escluse (campo informativo; le quantità vengono dal costo unico)')
 try { await cateringPlan(chef, { id: 'x' }, svc); ok(false, 'id sbagliato rifiutato') } catch (e) { ok(e instanceof PlanError && e.status === 400, 'id sbagliato: 400') }
-ok(calls.every(c => c.startsWith('from:') || c === 'rpc:catering_event_plan' || c === 'rpc:costo_evento'), 'solo letture e funzioni del database STABLE (catering_event_plan, costo_evento)')
+ok(calls.every(c => c.startsWith('from:') || c === 'rpc:catering_event_plan' || c === 'rpc:costo_evento' || c === 'rpc:catering_menu_counts'), 'solo letture e funzioni del database STABLE (catering_event_plan, costo_evento, catering_menu_counts)')
 console.log(`\n${pass} PASS, ${fail} FAIL`); if (fail) Deno.exit(1)
