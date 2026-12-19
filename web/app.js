@@ -141,6 +141,23 @@ const WAITER_URL = 'https://1cos.github.io/back-of-house/waiter.html';
 SCREENS.monitors = { title: () => 'Monitors', c: '--office', render() { return `<div class="page" style="--c:var(--office)">${backBtn()}<div id="sbHost"></div></div>`; },
   after(p) { const el = $('sbHost'); if (el && window.ServiceBoardUI) window.ServiceBoardUI.mount(el, sbCall, { tab: p.tab || 'monitors', waiterUrl: WAITER_URL }); } };
 
+/* F7 (19/12/2026): avvisi prezzi — ultimo acquisto vs media 60 giorni, soglia 15%. Solo lettura, nessun costo cambia. */
+SCREENS.prezzi = { title: () => t('pa_title'), c: '--office', render() {
+  const top = head(t('chef_area'), t('pa_title'));
+  if (!isChef()) return `<div class="page">${top}<p class="note">${t('chef_only')}</p></div>`;
+  const d = need('avvisi_prezzi', null, 5 * 60000);
+  if (!d) return `<div class="page">${backBtn()}${top}${waiting('avvisi_prezzi')}</div>`;
+  const f = (n, k) => Number(n).toLocaleString(I.dateLocale(), { minimumFractionDigits: k == null ? 2 : k, maximumFractionDigits: k == null ? 2 : k });
+  const dd = iso => { const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || ''); return m ? `${+m[2]}/${+m[3]}/${m[1]}` : ''; };
+  const rows = (d.avvisi || []).map(x => `<div class="row"><span class="main"><div class="name">${esc(x.ingrediente)} <span class="pill ${x.direzione === 'sale' ? 'warn' : ''}">${x.direzione === 'sale' ? '▲' : '▼'} ${x.scarto_pct > 0 ? '+' : ''}${f(x.scarto_pct, 1)}%</span></div>
+    <div class="meta">${t('pa_last')} ${f(x.ultimo, 3)} · ${t('pa_avg')} ${f(x.media, 3)} (${t('pa_unit')}) · ${dd(x.data)} · ${esc(x.fornitore || '')}${x.confezione ? ' · ' + esc(x.confezione) : ''}</div>
+    ${x.confezioni_diverse ? `<div class="meta" style="color:var(--warn)">${t('pa_conf')}</div>` : ''}</span></div>`).join('');
+  return `<div class="page" style="--c:var(--office)">${backBtn()}${top}
+    <p class="note" style="font-size:14px">${t('pa_sub', { d: d.giorni, p: d.soglia_pct })}</p>
+    <div class="list">${rows || `<div class="row"><span class="main"><div class="meta">${t('pa_none')}</div></span></div>`}</div>
+    <p class="note" style="font-size:14px">${t('pa_covered', { n: d.ingredienti_coperti })}</p></div>`;
+} };
+
 /* ============ PREP (tab) ============ */
 SCREENS.prep = { title: p => { const d = API.peek('prep', { id: p.id }); return d ? d.prep.name : (p.name || t('prep_word')); }, c: '--today', render(p) {
   const d = need('prep', { id: p.id }, 20000); need('shift', null, 30000);   // shift carries today's Start/Done/Count status
@@ -343,7 +360,8 @@ SCREENS.office = { title: () => t('w_office'), c: '--office', render() {
   const d = need('office', null, 5 * 60000);
   if (!d) return `<div class="page">${top}${waiting('office')}</div>`;
   const comp = window.KitchenUI ? window.KitchenUI.completeRow(need('completeness', null, 5 * 60000)) + window.KitchenUI.gapsRow() : '';
-  const mon = `<div class="list"><button class="row" data-a="openMonitors" data-tab="monitors"><span class="main"><div class="name">📺 Monitors</div><div class="meta">Guest · Kitchen · Waiters — ON/OFF, Feature, Risotto, Limited Stock, 86</div></span><span class="chev">›</span></button></div>`;
+  const mon = `<div class="list"><button class="row" data-a="openMonitors" data-tab="monitors"><span class="main"><div class="name">📺 Monitors</div><div class="meta">Guest · Kitchen · Waiters — ON/OFF, Feature, Risotto, Limited Stock, 86</div></span><span class="chev">›</span></button>
+    <button class="row" data-a="openPrezzi"><span class="main"><div class="name">💲 ${t('pa_title')}</div><div class="meta">${t('pa_sub', { d: 60, p: 15 })}</div></span><span class="chev">›</span></button></div>`;
   return `<div class="page" style="--c:var(--office)">${top}${mon}${window.OfficeUI.home(d, ICON, comp)}</div>`;
 } };
 /* one decision, opened straight from My Shift or the Ufficio */
@@ -676,6 +694,7 @@ const A = {
       API.forget('mre_list'); API.get('mre_list', null, 0).catch(() => {}); openMre(r.id, r.title, 1, '', '', '', true) }
     catch (x) { el.disabled = false; if (x.status === 401) return; const c = String(x.code || '').split(':')[0]; e.p.newT = title; e.p.newErr = t('m_err_' + c) !== 'm_err_' + c ? t('m_err_' + c) : errText(x); render(true) } },
   rmFilter(el) { const e = cur(); e.p = Object.assign({}, e.p, { [el.dataset.f]: el.dataset.v }); e.y = 0; render(true); $('main').scrollTop = 0; },
+  openPrezzi() { openTab('prezzi', 'f7', { s: 'prezzi', p: {} }); },
   openMonitors(el) { openTab('monitors', 'b86', { s: 'monitors', p: { tab: el.dataset.tab || 'monitors' } }); },
   openOffice(el) { const k = el.dataset.k, scope = el.dataset.scope || 'all'; openTab('office', k + ':' + scope, { s: k, p: { scope } }); },
   openIng(el) { openTab('ing', el.dataset.id, { s: 'ing', p: { id: el.dataset.id, from: el.dataset.from || '', line: el.dataset.line || '' } }); },
