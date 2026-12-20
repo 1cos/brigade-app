@@ -595,9 +595,17 @@ function keepField(oq, html) {
   oq.placeholder = nq.placeholder; pg.className = np.className; pg.setAttribute('style', np.getAttribute('style') || '');
   return true;
 }
+/* R1.51 misura: da quando la schermata compare a quando non aspetta piu dati dal server */
+let PM = null;
+function perfDone(timeout) { if (!PM) return; const m = PM; PM = null; API.perfPush({ kind: 'screen', name: m.s, ms: Math.round(performance.now() - m.t0), first: m.first, timeout: !!timeout }); }
+function perfStart(e) { const k = e.s + JSON.stringify(e.p || {}); if (PERF_KEY === k) return; PERF_KEY = k; perfDone(true); PM = { s: e.s, t0: performance.now(), first: !PERF_SEEN[e.s] }; PERF_SEEN[e.s] = 1; setTimeout(() => { if (PM && PM.s === e.s) perfDone(true); }, 30000); }
+let PERF_KEY = '', PERF_SEEN = {};
+function perfCheck() { if (PM && API.perfInflight() === 0) setTimeout(() => { if (PM && API.perfInflight() === 0) perfDone(false); }, 0); }
+window.addEventListener('app-data', perfCheck);
 function render(keep) {
   if (!ME) return;
   const e = cur(), sc = SCREENS[e.s] || SCREENS.today;
+  try { if (!keep) perfStart(e); } catch (x) {}
   const y = $('main').scrollTop, active = document.activeElement && document.activeElement.id, typing = active === 'q' ? document.activeElement : null;
   let html; try { html = sc.render(e.p || {}); } catch (x) { console.error(x); html = `<div class="page">${backBtn()}<div class="err">${esc(x.message)}</div></div>`; }
   // a refresh that changes nothing does not rebuild the page: a tap landing while data arrives is never lost
@@ -608,6 +616,7 @@ function render(keep) {
   $('mode').textContent = t('test_mode');
   renderTabs(); renderWorlds(); layout();
   if (!same) { $('main').scrollTop = keep ? y : (e.y || 0); if (sc.after) sc.after(e.p || {}, active); }
+  try { perfCheck(); } catch (x) {}
   save();
 }
 let rt; function rerender() { clearTimeout(rt); rt = setTimeout(() => { const a = document.activeElement; if (a && (a.id === 'rcAmount' || (a.closest && a.closest('[data-mred]')))) return; render(true); }, 60); }

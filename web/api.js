@@ -16,7 +16,16 @@
 
   /* GEN changes at every sign-out / switch: an answer that arrives later for the previous person is thrown away */
   let GEN = 0;
+  /* R1.51: solo misura. Tempo di ogni chiamata al server e di ogni schermata, mandato a blocchi (mai bloccante, errori ignorati). */
+  const PERF = { buf: [], inflight: 0 };
+  const perfPush = r => { if (PERF.buf.length < 200) PERF.buf.push(r); };
   async function call(op, body, tokOverride) {
+    const t0 = (typeof performance !== 'undefined' ? performance.now() : Date.now()), meas = op !== 'perf_log' && op !== 'login' && op !== 'logout';
+    if (meas) PERF.inflight++;
+    try { return await call0(op, body, tokOverride); }
+    finally { if (meas) { PERF.inflight--; perfPush({ kind: 'op', name: op, ms: Math.round(performance.now() - t0) }); } }
+  }
+  async function call0(op, body, tokOverride) {
     const tok = tokOverride || ls.get(TOKEN), gen = GEN;
     let r;
     try {
@@ -73,5 +82,13 @@
   const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
   const act = (kind, body) => call('act', Object.assign({ kind, client_key: uuid() }, body));
 
-  window.AppApi = { call, get, peek, forget, ahead, login, logout, act, hasToken: () => !!ls.get(TOKEN), clearToken: () => ls.del(TOKEN), ApiError };
+  let flushing = false;
+  async function perfFlush() {
+    if (flushing || !PERF.buf.length || !ls.get(TOKEN)) return;
+    flushing = true; const rows = PERF.buf.splice(0, 40);
+    try { await call('perf_log', { rows, build: 'r1.51' }); } catch (e) {} finally { flushing = false; }
+  }
+  setInterval(perfFlush, 60000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') perfFlush(); });
+  window.AppApi = { perfPush, perfInflight: () => PERF.inflight, call, get, peek, forget, ahead, login, logout, act, hasToken: () => !!ls.get(TOKEN), clearToken: () => ls.del(TOKEN), ApiError };
 })();
