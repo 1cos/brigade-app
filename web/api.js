@@ -86,7 +86,7 @@
   async function perfFlush() {
     if (flushing || !PERF.buf.length || !ls.get(TOKEN)) return;
     flushing = true; const rows = PERF.buf.splice(0, 40);
-    try { await call('perf_log', { rows, build: 'r1.51' }); } catch (e) {} finally { flushing = false; }
+    try { await call('perf_log', { rows, build: 'r1.52' }); } catch (e) {} finally { flushing = false; }
   }
   setInterval(perfFlush, 60000);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') perfFlush(); });

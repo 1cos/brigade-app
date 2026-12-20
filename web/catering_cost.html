@@ -144,6 +144,8 @@ function evState(e) {
   return S.ev[e.id];
 }
 const dk = (d, i) => d.id != null ? String(d.id) : String(i);   // chiave del piatto (i vecchi eventi curati: la posizione di prima, quindi le modifiche già fatte restano valide)
+// R1.52: la lasagna si conta in TEGLIE. Una teglia (ricetta Lasagna Pan, 14,68 $) = 6 porzioni di ristorante; catering 18 con altri primi, 12 se e l'unico primo.
+const TEGLIA = {'cc460bbf-5955-4921-b5e3-720efb821232': 6};   // ricetta Lasagna: porzioni di ristorante per teglia
 function dState(es, i) { if (!es.dishes[i]) es.dishes[i] = {N: null, man: {}}; return es.dishes[i]; }
 const evById = id => D.events.find(e => e.id === id);
 const INGBY = Object.fromEntries(D.ing.map(x => [x.id, x]));
@@ -181,7 +183,8 @@ function evalDish(e, es, d, i) {
       const port = +(ds.man[rid] || 0);
       const base = r.cpp == null && r.cpu != null;   // ricetta base senza porzioni: costo al grammo/ml dalla resa
       const rp = base ? r.cpu : r.cpp;
-      const l = {key: dk(d, i) + '|' + rid, desc: r.t + ' (ricetta ristorante)', q: port, u: base ? r.cu : 'porz.', p: rp, st: rp == null ? 'COSTO NON CALCOLABILE' : (base ? 'DA FATTURE (ricetta base, a ' + r.cu + ')' : (r.part ? 'COSTO PARZIALE' : 'DA FATTURE')),
+      const tg = TEGLIA[rid] || 0;   // lasagna: quantita in teglie, prezzo per teglia (costo identico)
+      const l = {key: dk(d, i) + '|' + rid, desc: tg ? r.t + ' (a teglie)' : r.t + ' (ricetta ristorante)', q: tg ? port / tg : port, u: tg ? 'teglie' : (base ? r.cu : 'porz.'), p: tg && rp != null ? rp * tg : rp, st: rp == null ? 'COSTO NON CALCOLABILE' : (base ? 'DA FATTURE (ricetta base, a ' + r.cu + ')' : (r.part ? 'COSTO PARZIALE' : 'DA FATTURE')),
         src: (r.miss.length ? 'mancano: ' + r.miss.join(', ') : (base ? 'costo Brigade per ' + r.cu + ' dalla resa' : 'costo Brigade')), part: r.part, rec: rid, cost: rp == null ? null : port * rp, miss: r.miss};
       if (port > 0) { out.pending = false; if (l.cost == null || r.part) out.missing++; }
       if (l.cost != null) out.cost += l.cost;
@@ -267,7 +270,7 @@ function dishHtml(e, ev, d, i, dd) {
     ctl = `<label class="row" style="gap:6px">persone <input type="number" min="0" max="${NMAX}" step="1" data-fid="n-${key}" data-act="dishN" data-ev="${e.id}" data-i="${esc(dk(d, i))}" value="${dd.N}" aria-label="Persone per ${esc(d.label)}"></label>
            <span class="note">${esc(dd.qlabel)}${es.guests > 0 && dd.N > 0 && dd.N !== es.guests ? ' · ' + Math.round(100 * dd.N / es.guests) + '% degli ospiti' : ''}</span>`;
   } else {
-    ctl = (d.recids || []).filter(rid => RECBY[rid]).map(rid => `<label class="row" style="gap:6px">${esc(RECBY[rid].t)} <input type="number" min="0" step="1" data-fid="m-${key}-${rid}" data-act="man" data-ev="${e.id}" data-i="${esc(dk(d, i))}" data-r="${rid}" value="${es.dishes[dk(d, i)] && es.dishes[dk(d, i)].man[rid] || ''}" placeholder="porzioni"></label>`).join(' ');
+    ctl = (d.recids || []).filter(rid => RECBY[rid]).map(rid => `<label class="row" style="gap:6px">${esc(RECBY[rid].t)} <input type="number" min="0" step="1" data-fid="m-${key}-${rid}" data-act="man" data-ev="${e.id}" data-i="${esc(dk(d, i))}" data-r="${rid}" value="${(() => { const v = es.dishes[dk(d, i)] && es.dishes[dk(d, i)].man[rid]; return v ? (TEGLIA[rid] ? Math.round(v / TEGLIA[rid] * 100) / 100 : v) : ''; })()}" placeholder="${TEGLIA[rid] ? 'teglie' : 'porzioni'}"></label>${TEGLIA[rid] && es.guests > 0 ? ` <span class="note">teglie: ${Math.ceil(es.guests / 18)} con altri primi (18 a teglia) · ${Math.ceil(es.guests / 12)} se è l'unico primo (12)</span>` : ''}`).join(' ');
   }
   const flags = [];
   if (dd.missing) flags.push(`<span class="badge b-miss">${dd.missing} ${d.rule ? 'prezz' + (dd.missing > 1 ? 'i mancanti' : 'o mancante') : 'dati incompleti'}</span>`);
@@ -600,7 +603,7 @@ document.addEventListener('input', ev => {
   else if (act === 'mp') es.mp = num(t.value) || 0;
   else if (act === 'mq') es.mq = num(t.value) || 0;
   else if (act === 'dishN') dState(es, t.dataset.i).N = num(t.value) == null ? null : Math.min(NMAX, num(t.value));
-  else if (act === 'man') dState(es, t.dataset.i).man[t.dataset.r] = num(t.value) || 0;
+  else if (act === 'man') dState(es, t.dataset.i).man[t.dataset.r] = (num(t.value) || 0) * (TEGLIA[t.dataset.r] || 1);   // lasagna: scrivi teglie, si salvano porzioni di ristorante (6 per teglia)
   else if (act === 'ovr') { const v = t.value; if (v === '') delete es.ovr[t.dataset.k]; else es.ovr[t.dataset.k] = v; }
   else if (act === 'xprice') { es.extras[+t.dataset.k].price = t.value === '' ? null : t.value; }
   else if (act === 'addq') { const u = ui(id); u.q = t.value; u.sel = null; }
